@@ -7,7 +7,7 @@ import os, subprocess, sys, time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import HOME, alive, progress_line, read_json, titled, write_json
+from common import HOME, alive, progress_line, read_json, rec, titled, write_json
 
 TASKS = os.path.join(HOME, "任务")
 LOCK, QUEUE, ME = os.path.join(TASKS, "运行中.json"), os.path.join(TASKS, "队列.json"), os.path.join(TASKS, "窗口.json")
@@ -21,7 +21,7 @@ def current(last=None):
     d = read_json(LOCK) or {}
     base = d.get("base") if alive(d.get("pid")) else None
     base = base or (L[0] if L else None) or last
-    return (read_json(os.path.join(base, "_记录", "进度.json")) if base else None), max(0, len(L) - 1)
+    return (read_json(rec(base, "进度.json")) if base else None), max(0, len(L) - 1)
 
 
 def paused(d):

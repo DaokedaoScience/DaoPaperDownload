@@ -52,21 +52,25 @@ def rows(S):
     has = lambda p, x: x in (p.get("role") or [])
     if not org:
         first, co, corr = (lambda p: has(p, "第一作者")), (lambda p: has(p, "共同第一作者")), (lambda p: has(p, "通讯作者"))
-        vague = [p for p in P if not (first(p) or co(p) or corr(p)) and (p.get("last") or p.get("maybe") and not p.get("role2"))]
+        rest = [p for p in P if not (first(p) or co(p) or corr(p))]
+        vague = [p for p in rest if not p.get("web") and (p.get("last") or p["me"] == p["nauth"] - 1 and not p.get("ncorr") and not p.get("role2") and not p.get("many"))]      # 排在最后一位，哪里都没有写谁是通讯作者
+        guess = [p for p in rest if p not in vague and not p.get("role2") and not p.get("web")]      # 不是第一位也不是通讯作者（论文库登记的是别人，或者排在中间），只差没有看到作者分工的原文
         row("第一作者论文", n(first))
-        if any(p.get("role2") for p in P):              # 共同第一作者只印在论文正文里：一篇正文都没看过，就数不出来
+        if any(p.get("role2") or p.get("web") for p in P):      # 共同第一作者只印在论文正文里：一篇正文都没看过，就数不出来
             row("共同第一作者论文", n(co))
         row("通讯作者论文", n(corr))
         if any(corr(p) and (p.get("corrs") or p.get("ncorr")) for p in P):
             row("独立通讯作者论文", n(lambda p: corr(p) and (p.get("corrs") or p.get("ncorr")) == 1))
-        row("普通合作署名论文", len(P) - n(lambda p: first(p) or co(p) or corr(p)) - len(vague))
+        row("普通合作署名论文", len(rest) - len(vague))
         both = n(lambda p: (first(p) or co(p)) and corr(p))
         if both:
             tips.append(f"有 {both} 篇既是第一作者（或共同第一作者）又是通讯作者，两行都算了")
+        if rest:
+            tips.append("普通合作署名论文，指本人不是第一作者、共同第一作者，也不是通讯作者的论文" + ("，都逐篇看过正文、PMC 或期刊网页" if not guess and len(rest) > len(vague) else ""))
+        if guess:
+            tips.append(f"普通合作署名论文里有 {len(guess)} 篇没有看到作者分工的原文（没有下载到正文，网上也没有写），是按署名位置和论文库登记的通讯作者算的，个别的可能是共同第一作者或共同通讯作者")
         if vague:
-            tips.append(f"有 {len(vague)} 篇分不清作者类型（没有下载到正文，或者论文里没写谁是通讯作者），没有算进上面任何一类作者")
-        if any(p.get("role2") for p in P) and any(not p.get("role2") for p in P):
-            tips.append("共同第一作者要看论文正文才知道，没有下载到正文的数不出来，实际可能更多")
+            tips.append(f"有 {len(vague)} 篇排在最后一位，论文和网页上都没有写谁是通讯作者，没有算进上面任何一类作者")
     a, b = n(lambda p: cns(p) == 1), n(lambda p: cns(p) == 2)
     row("CNS正刊论文", a), row("CNS子刊论文", b)
     if b:

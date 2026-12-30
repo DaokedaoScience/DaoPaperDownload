@@ -2,7 +2,7 @@
 # Copyright 2026 道可道Science · https://github.com/DaokedaoScience/DaoPaperDownload
 # SPDX-License-Identifier: Apache-2.0
 """公用部分：路径、文字处理、联网（限速、重试、缓存、断点、大小熔断、识别人机验证）。"""
-import hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata
+import errno, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, zipfile
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 from store import Store
@@ -77,16 +77,118 @@ def rmtree(path):
 
 
 def shift(src, dst):
-    """把整个文件夹改名搬到 dst（同一个盘上）。搬不动就留在原地，返回 False：不改成「复制一份再删原来的」，免得删到一半出错。"""
+    """把一个文件或整个文件夹改名搬到 dst。搬不动就留在原地，返回 False。两边不在同一个盘上的（用户把论文存在 D 盘，记录在 C 盘），先完整复制过去，成了才删原来的。"""
     for k in range(4):
         try:
             os.rename(src, dst)
             return True
         except PermissionError:                         # 里面有文件正被占着：等一下
             time.sleep(0.2 * (k + 1))
-        except OSError:
+        except OSError as e:
+            if e.errno == errno.EXDEV or getattr(e, "winerror", 0) == 17:
+                return _carry(src, dst)
             break
     return False
+
+
+def _carry(src, dst):
+    part = f"{dst}.{os.getpid()}.part"
+    try:
+        (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, part)
+        os.rename(part, dst)
+    except (OSError, shutil.Error):
+        rmtree(part) if os.path.isdir(part) else rm(part)
+        return False
+    rmtree(src) if os.path.isdir(src) else rm(src)
+    return True
+
+
+# ---------- 记录：进度、断点续传的数据、明细表。对用户没有用，所以不放在结果文件夹里，都存在用户主目录的「记录」下面，一个结果文件夹对应一份 ----------
+KEPT = ("待核", "不是本人", "没下到正文", "不再单列")      # 记录里面放论文的几个文件夹
+_MINE = re.compile(r"(状态|任务|进度|本轮|打听)\.json|停止|日志\.txt|结果\.txt|(论文清单|附件对账|清单对账|没下到|没收的记录)(_\d{6})?\.csv|.+\.tmp")
+_SEEN, _ONE = set(), threading.RLock()
+
+
+def rec(base, name=""):
+    """这个结果文件夹的某一份记录放在哪里。"""
+    return os.path.join(vault(base), name) if name else vault(base)
+
+
+def vault(base):
+    """这个结果文件夹的记录在哪里。平时按文件夹的路径找；文件夹搬了家、改了名、复制了一份，靠 Word 清单里写着的记录编号认回来；
+    8.2 和更早的版本把记录放在结果文件夹的「_记录」里，碰到了就搬过来。"""
+    top, base = os.path.join(HOME, "记录"), os.path.abspath(base)
+    b = os.path.normcase(base)
+    h = hashlib.sha1(b.encode("utf-8", "replace")).hexdigest()[:12]
+    at = os.path.join(top, h + ".json")                 # 有这个文件，说明编号不是照路径算出来的
+    k = (read_json(at) or {}).get("id") or h
+    if (top, b, k) in _SEEN:
+        return os.path.join(top, k)
+    with _ONE:
+        d, old = os.path.join(top, k), os.path.join(base, "_记录")
+        has = lambda x: any(os.path.isfile(os.path.join(x, f)) for f in ("状态.json", "任务.json"))
+        if has(old) and not has(d):
+            _adopt(old, d)
+        i = "" if has(old) else stamp(base)
+        if i and i not in (k, (read_json(os.path.join(d, "位置.json")) or {}).get("from")) and has(os.path.join(top, i)):
+            s = os.path.join(top, i)
+            was = (read_json(os.path.join(s, "位置.json")) or {}).get("base") or ""
+            if was and os.path.normcase(was) != b and stamp(was) == i:      # 原来那份还在：这是复制出来的，记录也复制一份，两边各管各的
+                k = h if not os.path.exists(d) else f"{h}_{time.time_ns():x}"
+                d, part = os.path.join(top, k), os.path.join(top, f"{k}.{os.getpid()}.part")
+                shutil.copytree(s, part)
+                os.rename(part, d)
+                write_json(os.path.join(d, "位置.json"), {"base": base, "from": i})
+            else:                                       # 搬了家、改了名
+                k, d = i, s
+                write_json(os.path.join(d, "位置.json"), {"base": base})
+            write_json(at, {"id": k})
+        if has(d):
+            if not os.path.isfile(os.path.join(d, "位置.json")):
+                write_json(os.path.join(d, "位置.json"), {"base": base})
+            _SEEN.add((top, b, k))
+        return d
+
+
+def forget(base):
+    """这个位置上的结果用户已经删掉了，现在从头来：不接着用以前的记录。那份记录留着，说不定是整个搬到别处去了。"""
+    if os.path.exists(vault(base)):
+        h = hashlib.sha1(os.path.normcase(os.path.abspath(base)).encode("utf-8", "replace")).hexdigest()[:12]
+        write_json(os.path.join(HOME, "记录", h + ".json"), {"id": f"{h}_{time.time_ns():x}"})
+
+
+def stamp(base):
+    """结果文件夹里的 Word 清单上写着的记录编号。没有清单、读不出来返回空。"""
+    try:
+        for f in sorted(x for x in os.listdir(base) if x.endswith(".docx") and "下载清单" in x and not x.startswith("~")):
+            try:
+                with zipfile.ZipFile(os.path.join(base, f)) as z:
+                    m = re.search(r"DaoPaperDownload:([0-9a-f]{12}(?:_[0-9a-f]+)?)<", z.read("docProps/core.xml").decode("utf-8", "replace"))
+                if m:
+                    return m[1]
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                continue
+    except OSError:
+        pass
+    return ""
+
+
+def _adopt(old, d):
+    """把「_记录」里这个工具自己的东西搬进 d。用户自己放在里面的不动；搬完空了，就把「_记录」去掉。「状态.json」最后搬：中途断了，下次从头再来。"""
+    os.makedirs(d, exist_ok=True)
+    L = [f for f in os.listdir(old) if f in KEPT or _MINE.fullmatch(f)]
+    for f in sorted(L, key=lambda f: (f == "状态.json", f == "任务.json")):
+        a, b = os.path.join(old, f), os.path.join(d, f)
+        if os.path.isdir(a) and os.path.isdir(b):       # 上次搬到一半：剩下的一个一个搬
+            for x in os.listdir(a):
+                os.path.exists(os.path.join(b, x)) or shift(os.path.join(a, x), os.path.join(b, x))
+            rm(a)
+        elif not os.path.exists(b) and not shift(a, b) and f.endswith(".json"):
+            shutil.copyfile(a, b)                       # 搬不动（被别的程序占着）：先复制一份用着
+        elif f.endswith(".tmp"):
+            rm(b)
+    if not os.listdir(old):
+        rm(old)
 
 
 def move(src, dst):
@@ -211,7 +313,8 @@ def spawn(args, log=None, gui=False):
             out = open(log, "wb" if os.path.exists(log) and os.path.getsize(log) > 2 * MB else "ab")      # 太长了就从头写，不去删它
         kw = dict(stdin=subprocess.DEVNULL, stdout=out, stderr=out, cwd=HOME, close_fds=True, env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1"))
         if os.name == "nt":
-            for flags in (0x00000008 | 0x00000200 | 0x01000000, 0x00000008 | 0x00000200):       # 独立进程、自成一组；能脱离 AI 工具的进程组就脱离
+            # 用「不显示窗口」，不能用「不带控制台」（0x8）：虚拟环境里的 python.exe 会再起一个 Python，没有控制台的话，Windows 会给它弹出一个黑窗口
+            for flags in (0x08000000 | 0x00000200 | 0x01000000, 0x08000000 | 0x00000200):       # 自成一组；能脱离 AI 工具的进程组就脱离
                 try:
                     p = subprocess.Popen([exe] + list(args), creationflags=flags, **kw)
                     break

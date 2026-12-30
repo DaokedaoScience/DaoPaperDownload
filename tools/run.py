@@ -16,7 +16,7 @@
   run.py missing <结果文件夹>                                列出公开网络上还没找到全文的，给 AI 全网搜索
   run.py add     <结果文件夹> <编号> <网址…>                 把搜到的网址交给脚本下载并验真；网址前面写「全文」：脚本打不开、但看得出有全文，记进请用户手动下载的名单；搜过没有就写「无」
   run.py add     <结果文件夹> <PDF 或文件夹…>                用户手动下好的：认出是哪一篇，复制到该放的文件夹
-  run.py status  <结果文件夹> [--final]                      再看一遍汇报，顺便把文件夹和「下载清单.docx」重新整理一遍，先前没分成档次的重新分档。--final：不再搜了，直接给出要发给用户的话
+  run.py status  <结果文件夹> [--final]                      再看一遍汇报，顺便把文件夹和 Word 清单重新整理一遍，先前没分成档次的重新分档。--final：不再搜了，直接给出要发给用户的话
   run.py human   …                                          人机协同，已停用（代码留着，开关是 common.py 里的 HUMAN）
   run.py watch                                              在终端里每 2 秒显示一次进度（给人看的）
   run.py version | update | doctor
@@ -29,11 +29,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import HOME, HUMAN, MB, PIRATE, TMP, VERSION, Net, alive, brief, flat, key, progress_line, read_json, rm, rmtree, safe_name, setup_console, shift, spawn, titled, write_json
+from common import HOME, HUMAN, KEPT, MB, PIRATE, TMP, VERSION, Net, alive, brief, flat, forget, key, progress_line, read_json, rec, rm, rmtree, safe_name, setup_console, shift, spawn, titled, write_json
 from common import move as mv
 import naming
 
-CARRY = ("day", "jname", "news", "prev", "file", "ver", "src", "url", "tried", "dir", "data", "npage", "searched", "open", "pii", "role2", "supp_note", "supp_url", "supp_why", "ask", "avail", "theirs", "stale", "tally", "lack", "txt", "last", "judged", "got_data", "arn", "ep", "pub", "saw", "said", "hand")
+CARRY = ("day", "jname", "news", "prev", "file", "ver", "src", "url", "tried", "dir", "data", "npage", "searched", "open", "pii", "role2", "web", "supp_note", "supp_url", "supp_why", "ask", "avail", "theirs", "stale", "tally", "lack", "txt", "last", "judged", "got_data", "arn", "ep", "pub", "saw", "said", "hand")
 JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}         # 系统自己往文件夹里放的隐藏文件
 LAYER = {"Top5%（1区）", "Top5%~20%（2区）", "Top20%~50%（3区）", "others", "Top5%", "Top5%~20%", "Top20%~50%", "_记录", "待核", "不是本人", "没下到正文", "不再单列", "主要作者", "辅助作者", "_待核", "_不是本人"}      # 这个工具在主文件夹里建过的各层文件夹（不带「几区」的是 8.0 和更早的，最后四个是 2.2 和更早的）
 RUN = os.path.join(HERE, "run.py")
@@ -75,10 +75,6 @@ def follow(papers, other, old, keep=False):
     return was, gone
 
 
-def rec(base, name):
-    return os.path.join(base, "_记录", name)
-
-
 def state_file(base):
     return rec(base, "状态.json")
 
@@ -90,11 +86,13 @@ def state(base):
         d = p.get("dir")
         if not d:
             continue
-        q = os.path.dirname(d)
-        while os.path.basename(q) in LAYER:             # 从题目文件夹往上数，跳过这个工具自己建的那几层，就是当时的主文件夹
-            q = os.path.dirname(q)
-        if os.path.normcase(q) != os.path.normcase(base):
-            p["dir"] = os.path.join(base, os.path.relpath(d, q))
+        q, up = os.path.dirname(d), [os.path.basename(d)]
+        while os.path.basename(q) in LAYER:             # 从题目文件夹往上数，跳过这个工具自己建的那几层，就是当时的主文件夹（或者存记录的地方）
+            q, up = os.path.dirname(q), [os.path.basename(q)] + up
+        new = rec(base, os.path.join(*up[up[0] == "_记录":])) if up[0] in ("_记录",) + KEPT else os.path.join(base, *up)
+        here = os.path.normcase(d).startswith(os.path.normcase(os.path.abspath(base)) + os.sep) and os.path.isdir(d) and not os.path.isdir(new)      # 旧的「_记录」里有文件正开着、没搬走的：还在原处
+        if os.path.normcase(d) != os.path.normcase(new) and not here:
+            p["dir"] = new
             if p.get("file") and os.path.normcase(os.path.dirname(p["file"])) == os.path.normcase(d):
                 p["file"] = os.path.join(p["dir"], os.path.basename(p["file"]))
     return S
@@ -103,6 +101,8 @@ def state(base):
 def load(base, quiet=False):
     base = os.path.abspath(base)
     S = state(base)
+    if S and not os.path.isdir(base) and any(p.get("file") for p in S.get("papers") or []):
+        S = None                                        # 整个结果文件夹已经被删掉或者搬走了
     if not S or "papers" not in S:
         d = read_json(rec(base, "进度.json")) or {}
         sys.exit(f"目录还没列完，先运行：run.py wait \"{base}\"" if d.get("state") in ("排队", "运行") else f"这个文件夹里没有下载记录：{base}")
@@ -140,6 +140,8 @@ def base_of(out, label, w, hint):
     many = w.get("kind") == "set"                       # 几份清单可能同名（都叫「参考文献」）：不是同一份的，文件夹后面加（2）（3）
     for n in [titled(label) + (f"（{i}）" if i > 1 else "") for i in range(1, 50)] if many else [f"{label}的论文"] + ([f"{label}（{hint}）的论文"] if hint else []):
         b = os.path.abspath(os.path.join(out, safe_name(n, 80)))
+        if not busy(b) and (not os.path.isdir(b) or not os.listdir(b)):      # 用户把上次的结果删掉了：从头来
+            forget(b)
         o = read_json(state_file(b)) or read_json(rec(b, "任务.json"))
         if same_who(o.get("who") or {}, w) if o else not many or not os.path.exists(b) or os.path.isdir(b) and not os.listdir(b):      # 用户自己的同名文件夹：不往里面放
             return b
@@ -258,7 +260,8 @@ def enqueue(t, w=None):
     same = lambda o: o["base"] == base and o["mode"] == t["mode"]
     if any(same(o) and o["name"] == now for o in queue()):
         sys.exit(f"这个文件夹的同一个任务已经在后台跑了。看进度：run.py wait \"{base}\"；想换参数重来，先 run.py stop \"{base}\"。")
-    os.makedirs(os.path.join(base, "_记录"), exist_ok=True)
+    os.makedirs(base, exist_ok=True)
+    os.makedirs(rec(base), exist_ok=True)
     ahead = sum(not same(o) for o in queue())
     if w:
         write_json(rec(base, "任务.json"), dict(who=dict(kind=w.get("kind", "person"), orcid=w.get("orcid", ""), ids=w.get("ids") or [], unit=w.get("unit", ""), how=w.get("how", ""), keys=w.get("keys") or [], loose=bool(w.get("loose")))))
@@ -410,7 +413,7 @@ def task(t, name, deadline):
 
 class Later:
     """一批论文的批量打听结果（Semantic Scholar、CORE）。在后台线程里问，下载不用等它开场；谁用到谁等，最多等到 end，等不到先当没有。
-    问成了的记在「_记录/打听.json」：中断后接着下、换方案重下，都不用再问一遍。"""
+    问成了的记在「打听.json」：中断后接着下、换方案重下，都不用再问一遍。"""
     lock = threading.Lock()
 
     def __init__(self, base, name, fn, net, papers, end, kf=lambda p: p["doi"]):
@@ -470,7 +473,7 @@ class Job:
         self.ck, self.ck_t, self.st, self.st_t, self.check = None, 0, False, 0, None      # check：后台核验撤稿和更正的那一位（notice.Check）
         if hasattr(net, "stop"):
             net.stop = self.stopped                     # 用户一叫停，联网那一层就不再发新的请求
-        self.room = naming.FULL - (len(base) + 1 + max(len(x) for x in rank.NAME.values()) + 1) - 1      # 论文文件夹名和里面的 PDF 名，加起来能有多长
+        self.room = naming.FULL - (max(len(base) + 1 + max(len(x) for x in rank.NAME.values()), len(rec(base)) + 1 + max(map(len, KEPT))) + 1) - 1      # 论文文件夹名和里面的 PDF 名，加起来能有多长
 
     def back(self):
         """数据集反查的结果：开头在后台批量查，这里等它查完。那个库很慢：等的时候用户叫停了（或者到点了），就不等了。"""
@@ -579,7 +582,7 @@ class Job:
 
     # ---------- 放进文件夹 ----------
     def top(self, p):
-        """这篇该放在哪个文件夹下面。主文件夹里只有四个档次，放的都是下载到了的论文；拿不准是不是本人的、没下到正文只有补充文件的，放在「_记录」里。"""
+        """这篇该放在哪个文件夹下面。主文件夹里只有四个档次，放的都是下载到了的论文；拿不准是不是本人的、没下到正文只有补充文件的，和进度存在一起（见 common.rec）。"""
         a = "待核" if p["status"] == "待核" else "不是本人" if p["status"] == "排除" else "" if p.get("file") else "没下到正文"
         return rec(self.base, a) if a else os.path.join(self.base, self.K.NAME[p.get("tier", 4)])
 
@@ -812,6 +815,7 @@ class Job:
             clear(os.path.join(self.base, a), 2)
         for a in ("待核", "不是本人", "没下到正文", "不再单列"):
             clear(rec(self.base, a), 1)
+        clear(os.path.join(self.base, "_记录"), 1)
         rmtree(self.stage)
 
     def regrade(self, again=False):
@@ -829,6 +833,19 @@ class Job:
             self.S.update(graded=True, ranked=self.K.RULES)
         return L
 
+    def roles(self):
+        """没有正文可看、分不清作者类型的：到 PMC 和期刊网页上逐篇查清楚，学术成果统计才数得准。"""
+        import authors
+        if self.me and self.net is not None and not self.halt():
+            if self.prog:
+                self.prog.set(title="（正在逐篇查清作者类型：是不是通讯作者、共同第一作者）")
+            L = [p for p in self.S["papers"] if not p.get("web")]
+            if authors.settle(self.net, self.S["papers"], self.me, self.halt):
+                for p in L:
+                    if p.get("web") and os.path.isdir(p.get("dir") or ""):
+                        self.note(p)
+                self.save()
+
     def finish(self, final=False, again=False):
         import notice
         L = self.regrade(again)
@@ -840,7 +857,7 @@ class Job:
         self.sweep()
         text = self.R.summary(self.S, self.base, final)
         try:                                            # 判断待核、交网址以后，再运行 wait 看到的也是最新的汇报
-            os.makedirs(rec(self.base, ""), exist_ok=True)
+            os.makedirs(rec(self.base), exist_ok=True)
             with open(rec(self.base, "结果.txt"), "w", encoding="utf-8") as f:
                 f.write(text)
         except OSError:
@@ -972,7 +989,7 @@ def do_plan(t, P, deadline=None):
                 p["ver"] = "预印本"                     # 2.4 和以前不认识 2007 年以前的 arXiv 编号
             if old.get("ver") != VERSION and not p.get("file"):
                 p.pop("searched", None)                 # 换了新版本：以前没找到的，重新在网上找一遍
-            if q.get("role2"):
+            if q.get("role2") or q.get("web"):
                 p["role"] = q["role"]
             if q.get("judged"):
                 p.update(status=q["judged"], why=q["why"])
@@ -987,7 +1004,7 @@ def do_plan(t, P, deadline=None):
         rank.grade(p)
     now = time.strftime("%Y-%m-%d %H:%M")
     o = t.get("opt") or dict(role="all", tier=None)
-    S = dict(layout=2, who=w, label=t["label"], opt=old.get("opt"), want=o, half=old.get("half"), papers=papers, gone=(old.get("gone") or []) + gone, other=other, miss=list(dict.fromkeys(miss)), links=links, graded=bool(rank.T.get("zones")), ranked=rank.RULES, ver=VERSION, when=now, born=old.get("born") or old.get("when") or now, since=t.get("since"), until=t.get("until"))
+    S = dict(layout=2, who=w, label=t["label"], opt=old.get("opt"), want=o, half=old.get("half"), papers=papers, gone=(old.get("gone") or []) + gone, other=other, miss=list(dict.fromkeys(miss)), links=links, graded=bool(rank.T.get("zones")), ranked=rank.RULES, ver=VERSION, when=now, born=old.get("born") or old.get("when") or now, since=t.get("since"), until=t.get("until"), **({"doc": old["doc"]} if old.get("doc") else {}))
     write_json(state_file(base), S)
     n, role = len(report.whole(S, o["role"])), o["role"]
     if not n:
@@ -1016,6 +1033,9 @@ def do_go(t, P, deadline=None):
     net.store.tidy()
     S = state(base)
     o, old = t["opt"], S.get("opt") or {}
+    for p in S["papers"]:
+        if p.get("got_data") and not os.path.isdir(p.get("dir") or ""):
+            p.pop("got_data")                           # 用户把这篇的文件夹删了：附件也重新下
     rank.load(net)
     S.update(graded=bool(rank.T.get("zones")), ranked=rank.RULES)
     if not S["graded"] and o["tier"] < 4:
@@ -1041,6 +1061,7 @@ def do_go(t, P, deadline=None):
         if not new:
             break
         pull(J, {}, new, deadline, f"{new[0]['n']}:")
+    J.roles()
     stopped = J.stopped()
     if J.halt() and not stopped:
         J.save()
@@ -1614,11 +1635,12 @@ def judge(a):
             p["judged"] = p["status"] = "确认" if mode == "是" else "排除"
             p["why"] = ("AI 核对后确认；" if mode == "是" else "AI 核对后排除；") + p["why"]
             if mode == "否":
-                p.update(use=False, need=False)         # 排除的只搬到「_记录」里，不删
+                p.update(use=False, need=False)         # 排除的只搬走，不删
     left = [p for p in seen if p["status"] == "待核"]
     for p in left:                                      # 看过了、拿不准的：不再催着判断
         p["left"] = True
     say(f"已记下 {n} 篇的判断" + (f"；{len(left)} 篇拿不准，不算进去，会列在下载清单里" if left else ""))
+    J.roles()
     say("\n" + J.finish())
 
 

@@ -2,11 +2,11 @@
 # Copyright 2026 道可道Science · https://github.com/DaokedaoScience/DaoPaperDownload
 # SPDX-License-Identifier: Apache-2.0
 """info.txt、下载清单（Word）、四种方案的篇数、给 AI 和用户看的短汇报。"""
-import collections, os, re, time
+import collections, os, pathlib, re, time
 from urllib.parse import quote, urlparse
 import naming, rank, stats
 from clues import HERE
-from common import HUMAN, VERSION, rm, size_text, titled, write_csv
+from common import HUMAN, VERSION, rec, rm, safe_name, shift, size_text, titled, write_csv
 from fetch import RANK, TEMP
 from notice import FILE, ORDER
 from repos import ONCE                                   # 附件的状态里有这几个字：同一份东西在别处已经下过了
@@ -17,7 +17,8 @@ MANY = 200                                              # 论文总数到了这�
 # 请用户选方案时原样发出去的四句
 ASK = ("方案1：下载该领域排名前 5% 的旗舰期刊，总共{}篇。", "方案2：下载排名前 20% 的第 1 梯队期刊，总共{}篇。", "方案3：下载排名前 50% 的主流期刊，总共{}篇。", "方案4：下载所有论文，总共{}篇。")
 WHAT = {1: "该领域排名前 5% 的期刊", 2: "排名前 5%–20% 的期刊", 3: "排名前 20%–50% 的期刊", 4: "排名 50% 以后的、分区表里没有的刊物，预印本"}
-LIST = "下载清单.docx"
+TAIL = "下载清单(必看)"                                   # Word 清单的名字：「某某的论文下载清单(必看).docx」
+EMAIL = "daokedaoscience@gmail.com"
 SHORT = {"扫描件，没法核对文字": "扫描件", "版本待核": "没认出版本"}      # 给用户看的时候，换成短一点的说法
 TIER = {1: "方案1：该领域排名前 5% 的旗舰期刊", 2: "方案2：排名前 20% 的第 1 梯队期刊", 3: "方案3：排名前 50% 的主流期刊", 4: "方案4：所有论文"}
 # 用户明确说只要这一类时才用（go --main）；平时不问，下载全部。文件夹只按期刊档次分，不按作者类型分
@@ -42,6 +43,15 @@ def lost(S, old=False):
     return [x for x in S["who"].get("lost") or [] if old or not x.get("old")]
 
 
+def doc_name(S, base=""):
+    """Word 清单的文件名。base 很长时名字短一点：整个路径太长，Word 打不开。"""
+    return safe_name(titled(S.get("label") or (S.get("who") or {}).get("name") or ""), max(20, min(80, 225 - len(os.path.abspath(base)))) if base else 80) + TAIL + ".docx"
+
+
+def doc(S):
+    return S.get("doc") or doc_name(S)
+
+
 def gist(S):
     """这一批论文是怎么来的：清单里几条、认出几条；从哪一篇往外扩；按什么主题找的。一句话，末尾不带句号。"""
     W, P = S["who"], [p for p in S["papers"] if p.get("now", True)]
@@ -55,7 +65,7 @@ def gist(S):
         L += [f"引用它的还没有找（{W['later']}，到时候把刚才的要求再说一遍，就会接着找）"] if W.get("later") else []
         s = f"从这篇论文往外扩：{W['seed']}。" + "，".join(L) + f"，连它自己一共 {n} 篇"
     else:
-        s = f"按主题选出 {n} 篇（" + (f"要 {W['want']} 篇，有没下到的，又从候选里补了 {W['filled']} 篇；" if W.get("filled") else "") + f"论文库里一共查到约 {W['total']} 篇，挑的是" + {"cited": "最相关的里面被引用最多的", "new": "最相关的里面最新的"}.get(W.get("sort"), "最相关的") + (f"；另有 {W['passed']} 篇排得更靠前，可是没有公开全文，没有选，题目在「_记录」里的「没收的记录.csv」" if W.get("passed") else "") + "）"
+        s = f"按主题选出 {n} 篇（" + (f"要 {W['want']} 篇，有没下到的，又从候选里补了 {W['filled']} 篇；" if W.get("filled") else "") + f"论文库里一共查到约 {W['total']} 篇，挑的是" + {"cited": "最相关的里面被引用最多的", "new": "最相关的里面最新的"}.get(W.get("sort"), "最相关的") + (f"；另有 {W['passed']} 篇排得更靠前，可是没有公开全文，没有选" if W.get("passed") else "") + "）"
     return s
 
 
@@ -108,12 +118,12 @@ def whom(S):
 
 def guess_last(p):
     """最后一位作者，论文库没登记通讯作者，正文也没下到：按惯例暂算通讯作者，写明是推定。"""
-    return bool(p.get("maybe")) and not p.get("role2") and p["nauth"] > 1 and p["me"] == p["nauth"] - 1 and not p.get("ncorr")
+    return bool(p.get("maybe")) and not p.get("role2") and not p.get("web") and p["nauth"] > 1 and p["me"] == p["nauth"] - 1 and not p.get("ncorr")
 
 
 def unknown(p):
     """署名第 2–4 位或末位，正文没下到，分不清是不是共同一作或通讯作者。"""
-    return bool(p.get("maybe")) and not p.get("role2") and not guess_last(p)
+    return bool(p.get("maybe")) and not p.get("role2") and not p.get("web") and not guess_last(p)
 
 
 def is_main(p):
@@ -236,9 +246,9 @@ def matched(p):
         L += [f"  怎么知道是这篇论文的：{r['how']}"] if r.get("how") else []
         N = [d for d in R if d["state"] == "已下载"]
         L += [f"  下载了 {len(N)} 个文件，共 {size_text(sum(d.get('size') or 0 for d in N))}："] if N else []
-        for d in N[:40]:
+        for d in N[:300]:
             L += [f"  · {path(d)}（{size_text(d.get('size') or 0)}）　{d['url']}", *one(d, "    ")]
-        L += [f"  · ……还有 {len(N) - 40} 个，都列在「_记录/附件对账.csv」里"] if len(N) > 40 else []
+        L += [f"  · ……还有 {len(N) - 300} 个，没有一一列出"] if len(N) > 300 else []
         L += [f"  · {d['name']}：{d['state']}" for d in R if ONCE in d["state"]][:20]
     return L
 
@@ -273,7 +283,7 @@ def info(p, folder, want_data=True):
         L.append("论文里写了：部分数据要向作者索取")
     rest = [d for d in D if d["state"] not in ("已下载", "数据页") and ONCE not in d["state"]]
     for head, G in (("附件、数据、代码和论文的对应关系：", matched(p)), ("论文里提到的附件，拿到了没有：", missing(p)),
-                    ("没有下载的（太大、没下到，或者只能自己在浏览器里点）：", [f"- {d['item'] + '：' if d.get('item') and d['name'] not in d['item'] else ''}{d['name']}（{size_text(d['size']) + '，' if d.get('size') else ''}{d['state']}）{d['url']}" for d in rest[:80]] + [f"- ……还有 {len(rest) - 80} 个，都列在「_记录/附件对账.csv」里"] * (len(rest) > 80)),
+                    ("没有下载的（太大、没下到，或者只能自己在浏览器里点）：", [f"- {d['item'] + '：' if d.get('item') and d['name'] not in d['item'] else ''}{d['name']}（{size_text(d['size']) + '，' if d.get('size') else ''}{d['state']}）{d['url']}" for d in rest[:300]] + [f"- ……还有 {len(rest) - 300} 个，没有一一列出"] * (len(rest) > 300)),
                     ("论文自己写的数据和代码声明（原文）：", ["- " + s for s in p.get("avail") or []]), ("论文里用到的、别人的数据和代码（没有下载）：", [f"- {x}" for x in p.get("theirs") or []]),
                     ("以前收过、这一次没有认定是这篇论文的（文件还留着，用不上可以自己删掉）：", ["- " + x.replace(os.sep, "/") for x in p.get("stale") or []])):
         if G:
@@ -329,7 +339,7 @@ def remark(p, h):
     return "，".join(["这是" + h["ver"]] * (h["ver"] in ("预印本", "作者手稿") and not p["is_pre"]) + ["要先免费注册登录"] * bool(h.get("login")))
 
 
-def lines(L):
+def lines(S, L):
     """一份名单，按期刊档次一组一组列。能手动下载的带上链接；还没逐篇做网页搜索的带 *。"""
     out = []
     for name, G in groups(L[:MOST]):
@@ -338,7 +348,7 @@ def lines(L):
             h = hand(p)
             out.append(f"- {cite(p)}" + (f"（{remark(p, h)}）" if h and remark(p, h) else "") + ("" if h or p.get("searched") else " *"))
             out += ["  " + h["url"]] if h else []
-    return out + ([f"（还有 {len(L) - MOST} 篇，都在「{LIST}」里）"] if len(L) > MOST else [])
+    return out + ([f"（还有 {len(L) - MOST} 篇，都在「{doc(S)}」里）"] if len(L) > MOST else [])
 
 
 def reply(S):
@@ -349,10 +359,10 @@ def reply(S):
         return ""
     out = [f"有{len(L)}篇论文没有下载到" + ("：" if a else "，都无法通过公开网络下载：")]
     if a:
-        out += ["", f"这{len(a)}篇论文，需要过人机验证，所以你可以手动下载："] + lines(a)
+        out += ["", f"这{len(a)}篇论文，需要过人机验证，所以你可以手动下载："] + lines(S, a)
     if a and b:
         out += ["", f"另外，还有{len(b)}篇论文，无法通过公开网络下载，这几篇论文的名字是："]
-    out += lines(b)
+    out += lines(S, b)
     k = sum(any(TEMP.search(t[2]) for t in p.get("tried") or []) for p in L)
     if k:
         out += ["", f"{'其中' if k < len(L) else '这'} {k} 篇是网站当时连不上，或者这会儿不让下载。过几个小时对 AI 说「接着下载」，会再试一次。"]
@@ -369,9 +379,9 @@ def doubts(S):
     if L:
         out = [f"{'清单里' if S['who'].get('files') else '你给的里面'}有 {len(L)} 条没有认出来是哪篇论文，没有下载，请核对一下："]
         out += [f"- {x['mark']}" + (f"：{cut(x['text'], 130)}" if x.get("src") else "") + f"\n  {x['why']}" + (f"。最像的是：{cut(x['near'], 150)}" if x.get("near") else "") for x in L[:MOST // 2]]
-        out += [f"（还有 {len(L) - MOST // 2} 条，都在「{LIST}」里）"] * (len(L) > MOST // 2)
+        out += [f"（还有 {len(L) - MOST // 2} 条，都在「{doc(S)}」里）"] * (len(L) > MOST // 2)
     if H:
-        out += [""] * bool(out) + [f"还有 {len(H)} 篇下载前认得不是十拿九稳，请核对一下："] + [f"- {p['from']}：{cut(p['hint'], 260)}" for p in H[:20]] + [f"（还有 {len(H) - 20} 篇，都在「{LIST}」里）"] * (len(H) > 20)
+        out += [""] * bool(out) + [f"还有 {len(H)} 篇下载前认得不是十拿九稳，请核对一下："] + [f"- {p['from']}：{cut(p['hint'], 260)}" for p in H[:20]] + [f"（还有 {len(H) - 20} 篇，都在「{doc(S)}」里）"] * (len(H) > 20)
     return "\n".join(out)
 
 
@@ -401,7 +411,7 @@ def short(S):
         return ""
     why = collections.Counter(p.get("supp_why") for p in L)
     later = any(k in why for k in ("网站这会儿打不开", "当时连不上"))
-    return (f"有 {len(L)} 篇论文的附件（补充材料、Source Data 这些）没能自动下载（" + "，".join(f"{k} {n} 篇" for k, n in why.most_common()) + f"），可以自己点开下载，链接在「{S.get('doc') or LIST}」里每篇论文的下面。"
+    return (f"有 {len(L)} 篇论文的附件（补充材料、Source Data 这些）没能自动下载（" + "，".join(f"{k} {n} 篇" for k, n in why.most_common()) + f"），可以自己点开下载，链接在「{doc(S)}」里每篇论文的下面。"
             + "其中网站打不开的，过几个小时、或者换个网络（用代理的可以换个节点），对 AI 说「接着下载」，会再试一次。" * later)
 
 
@@ -435,12 +445,12 @@ def versions(L):
     return "，".join(f"{SHORT.get(k, k)} {n} 篇" for k, n in sorted(v.items(), key=lambda x: -RANK.get(x[0], 0)))
 
 
-def moved(S):
+def moved(S, base):
     """在旧的结果文件夹上重做时，从档次文件夹里移走的：告诉用户去了哪里。"""
     G = [q["to"] for q in S.get("gone") or [] if q.get("file")]
     a, b = sum(bool(p.get("was") and p["status"] != "确认" and p.get("file")) for p in S["papers"]) + G.count("不是本人"), G.count("不再单列")
     L = [f"{a} 篇重新核对后不是本人的或者拿不准的"] * bool(a) + [f"{b} 篇其实是别的论文的预印本、已经并到一起的"] * bool(b)
-    return "和上一次的结果相比，有 " + "、".join(L) + "，它们的文件夹移到了「_记录」里。" if L else ""
+    return "和上一次的结果相比，有 " + "、".join(L) + "，它们没有删，移到了 " + rec(base) + "。" if L else ""
 
 
 def checked(L, rest=(), yet="没有下载"):
@@ -455,7 +465,9 @@ def checked(L, rest=(), yet="没有下载"):
         return ("这些论文有没有撤稿、更正，还没有查过（是旧版本下载的，或者当时连不上 Crossref 和 PubMed）：对 AI 说「接着下载」，就会去查。" if L else "") + (f"{max(p['news']['when'] for p in Q)} 核验：{more}。{CAUTION}。" if more else "")
     I = [i for p in P for i in p["news"].get("items") or []]
     a = sum(bool(i.get("file")) for i in I)
-    return (f"{max(p['news']['when'] for p in P)} 核验：" + ("；".join([S + "，PDF 名字前面都加了标记"] * bool(S) + [more] * bool(more)) or "没有查到撤稿、更正的记录") + (f"。查到撤回通知、勘误、评论和回复 {len(I)} 份，" + (f"下载了 {a} 份，放在各篇的文件夹里" if a else "都没能自动下载") + "，没下到的链接写在各篇的 info.txt 里" * (a < len(I)) if I else "")
+    if not S and not more and not I:                    # 一篇都没有问题：不写
+        return f"有 {len(L) - len(P)} 篇没有查成有没有撤稿、更正。" if len(P) < len(L) else ""
+    return (f"{max(p['news']['when'] for p in P)} 核验：" + ("；".join([S + "，PDF 名字前面都加了标记"] * bool(S) + [more] * bool(more)) or "没有撤稿、更正") + (f"。查到撤回通知、勘误、评论和回复 {len(I)} 份，" + (f"下载了 {a} 份，放在各篇的文件夹里" if a else "都没能自动下载") + "，没下到的链接写在各篇的 info.txt 里" * (a < len(I)) if I else "")
             + (f"；有 {len(L) - len(P)} 篇没有查成" if len(P) < len(L) else "") + f"。{CAUTION}。")
 
 
@@ -463,7 +475,7 @@ def message(S, base):
     """最后要原样发给用户的整段话：存在哪里、下载到几篇、几篇没有下载到（按期刊档次列出来）。"""
     L, un = mine(S), [p for p in S["papers"] if p.get("use") and p["status"] == "待核"]
     got, name = [p for p in L if p.get("file")], titled(S.get("label") or S["who"]["name"])
-    n, doc, stopped = len(L) - len(got), S.get("doc") or LIST, S.get("half")
+    n, word, stopped = len(L) - len(got), doc(S), S.get("half")
     out = [name + ("停在中途，还没有下完。已经下好的保存在：" if stopped else "下载完了，保存在："), base, "", *([gist(S) + "。" + older(S)] if is_set(S) else []),
            f"{'这一次' if S.get('part') else '共' if every(S) else '选中'} {len(L)} 篇，已下载 {len(got)} 篇" + (f"（{versions(got)}）" if got else "") + (f"，{'还没下' if stopped else '没有下载'}到 {n} 篇。" if n else "，全部下载到了。" if L else "。")]
     if got:
@@ -472,15 +484,15 @@ def message(S, base):
         out += ["", f"一篇都没有下载到，所以没有建 {'、'.join(rank.NAME.values())} 这些文件夹。"]
     more = sum(bool(hand(p)) for p in got)
     rest = [checked(got, [p for p in L if not p.get("file")], "还没下" if stopped else "没有下载"), files_text(S) if got else "", short(S),
-            f"已下载的论文里有 {more} 篇是预印本或作者手稿，更好的版本可以自己点开下载，链接在「{doc}」里。" if more else "",
-            f"另有 {len(un)} 篇拿不准是不是本人的，没有算进去，列在「{doc}」里。" if un else "", moved(S),
+            f"已下载的论文里有 {more} 篇是预印本或作者手稿，更好的版本可以自己点开下载，链接在「{word}」里。" if more else "",
+            f"另有 {len(un)} 篇拿不准是不是本人的，没有算进去，列在「{word}」里。" if un else "", moved(S, base),
             "" if S.get("graded", True) else "期刊分区表这次没有下载成功（连不上 GitHub），所以论文都先放在 others 文件夹里。过一会儿对 AI 说「重新分档」，会再试一次，把论文移到该放的文件夹。",
             "这次没查成的论文库（可能有漏）：" + "、".join(S["miss"]) + "。" if S.get("miss") else ""]
     if any(rest):
         out += [""] + [x for x in rest if x]
     text = "" if stopped else reply(S)
     odd = doubts(S)
-    return "\n".join(out + ["", odd] * bool(odd) + ["", text] * bool(text) + ["", f"全部论文的清单是这个文件夹里的「{doc}」，用 Word 打开就能看" + ("，最后一页是学术成果统计。" if stats.rows(S)[0] else "。")] * bool(S.get("doc", LIST)) + ["", whom(S)] * bool(whom(S)))
+    return "\n".join(out + ["", odd] * bool(odd) + ["", text] * bool(text) + ["", f"全部论文的清单是这个文件夹里的「{word}」，用 Word 打开就能看" + ("，最前面是学术成果分析报告。" if stats.rows(S)[0] else "。")] * bool(S.get("doc", word)) + ["", whom(S)] * bool(whom(S)))
 
 
 def publisher_cached(p):
@@ -488,8 +500,8 @@ def publisher_cached(p):
 
 
 def tables(S, base):
-    """写清单。主文件夹里只放一份给人看的 Word；几张明细表放在「_记录」里，查问题时才用。"""
-    P, to = [p for p in S["papers"] if p.get("use")], lambda f: os.path.join(base, "_记录", f)
+    """写清单。主文件夹里只放一份给人看的 Word；几张明细表和进度存在一起（见 common.rec），查问题时才用。"""
+    P, to = [p for p in S["papers"] if p.get("use")], lambda f: rec(base, f)
     n = lambda p, k: sum(d["kind"] == k and d["state"] == "已下载" for d in p.get("data") or [])
     rel = lambda p: os.path.relpath(p["dir"], base) if p.get("dir") and saved(p) else "（没下到任何文件，没建文件夹）"
     one = is_set(S)
@@ -514,22 +526,27 @@ def tables(S, base):
     for f in os.listdir(base):                          # 2.2 和更早的版本把这几张表放在主文件夹里
         if re.fullmatch(r"_(论文清单|没下到|没收的记录)(_\d{6})?\.csv", f):
             rm(os.path.join(base, f))
-    S["doc"] = os.path.basename(listing(S).save(os.path.join(base, LIST)))
+    new, old = os.path.join(base, doc_name(S, base)), S.get("doc") or ""
+    for f in {old, old.replace("（新）", "")} - {"", os.path.basename(new), os.path.basename(new)[:-5] + "（新）.docx"}:      # 清单改了名字（8.2 和更早叫「下载清单.docx」）：旧的那份直接改名，不留两份
+        f = os.path.join(base, f)
+        if os.path.isfile(f) and (os.path.exists(new) or not shift(f, new)):
+            rm(f)
+    S["doc"] = os.path.basename(listing(S, base).save(new))
 
 
-def listing(S):
-    """下载清单.docx 的内容：已下载的、没有下载到的，都按四个期刊档次分组。"""
+def listing(S, base=""):
+    """Word 清单的内容：先是学术成果分析，再是已下载的、没有下载到的（都按四个期刊档次分组），最后是写给用户的话。base：结果文件夹。"""
     import word as X
     L, un, W = picked(S), [p for p in S["papers"] if p.get("use") and p["status"] == "待核"], S["who"]
     got, lack = [p for p in L if p.get("file")], [p for p in L if not p.get("file")]
     a, b = [p for p in lack if hand(p)], [p for p in lack if not hand(p)]
     name, many = S.get("label") or W["name"], is_set(S)
     head_ = titled(name) + "下载清单"
-    d = X.Doc(head_, f"道可道Science · DaoPaperDownload {VERSION}版本 · {head_}")
+    d = X.Doc(head_, f"道可道Science · DaoPaperDownload {VERSION}版本 · {head_}", os.path.basename(rec(base)) if base else "")
     t, para, small = d.t, d.p, lambda s, **k: d.t(s, 9, color=X.GREY, **k)
 
-    def what(p, w, note="", files=False):
-        """论文那一格：题目，下面的小字是期刊、发表时间、影响因子、中科院几区、DOI，再下面是核验结果。w 是栏宽：放不下的整项换到下一行，不让 Word 从词中间断开。"""
+    def what(p, w, note="", files=False, kept=False):
+        """论文那一格：题目，下面的小字是期刊、发表时间、影响因子、中科院几区、DOI，再下面是核验结果。kept：文件没有放在结果文件夹里的，给个链接。w 是栏宽：放不下的整项换到下一行，不让 Word 从词中间断开。"""
         m = re.match(r"[\d.]+", rank.jif(p))
         L, rows, full = [(x, small(x)) for x in (naming.journal(p), naming.day(p) if naming.day(p) != "时间不详" else "", f"影响因子 {m.group()}" if m else "", zone(p)) if x], [], 0
         if p["doi"]:
@@ -545,7 +562,8 @@ def listing(S):
         T, N = naming.tags(p), p.get("news") or {}
         bad = bool(N.get("items") or N.get("odd"))
         return (para(*[t(f"[{x}] ", 0, True, X.RED if x == "RETRACTED" else X.AMBER) for x in T], t(p["title"])) + "".join(para(x, before=30) for x in rows) + (para(t("请核对：" + p["hint"], 9, color=X.AMBER), before=30) if p.get("hint") else "") + (enclosed(p) if files else "")
-                + (para(t(f"{N['when']} 核验：{news_text(p)}", 9, color=X.RED if N.get("out") else X.AMBER if bad else X.GREY), before=30) if N else para(t("撤稿和更正没有查成", 9, color=X.AMBER), before=30)) + (para(t(note, 9, color=X.AMBER), before=30) if note else ""))
+                + ((para(t(f"{N['when']} 核验：{news_text(p)}", 9, color=X.RED if N.get("out") else X.AMBER), before=30) if bad or N.get("out") else "") if N else para(t("撤稿和更正没有查成", 9, color=X.AMBER), before=30)) + (para(t(note, 9, color=X.AMBER), before=30) if note else "")
+                + (para(small("已经下到的文件在这里："), t("点开文件夹", 9, color=X.BLUE, url=pathlib.Path(p["dir"]).as_uri()), before=30) if kept and p.get("dir") and saved(p) else ""))
 
     def enclosed(p):
         """附件那一行：下到了几个；有附件没拿到的，给出链接。"""
@@ -593,57 +611,57 @@ def listing(S):
     def version(p):
         h = hand(p)
         return para(t(SHORT.get(p["ver"], p["ver"]), 9.5, color=X.GREEN if p["ver"] == "正式版" else X.INK), align="center") + (para(t(h["ver"].replace("版本不明", "全文") + "链接", 9, color=X.BLUE, url=h["url"]), align="center", before=30) + (para(small("要先免费注册登录"), align="center") if h.get("login") else "") if h else "")
-    d.add(para(t(f"一、已下载的论文（{len(got)} 篇）"), style="Heading1"))
+    no = iter("一二三四五六七")
+    R, tips = stats.rows(S)
+    if R:
+        d.add(para(t(f"{next(no)}、{name}{'' if is_org(S) else stats.honor(W)}学术成果分析报告"), style="Heading1"), para(t("1. 基本情况"), style="Heading2"))
+        d.table([([one("指标", X.BLUE, bold=True, color="FFFFFF"), one("数量", X.BLUE, bold=True, color="FFFFFF")], "head")] + [([one(k, X.PALE if i % 2 else ""), one(v, X.PALE if i % 2 else "", bold=True, color=X.BLUE)], "") for i, (k, v) in enumerate(R)], [5200, 4438], pad=60)
+        d.add(para(t("", 5)))
+        for x in tips:
+            d.add(para(small("• " + x + "。"), after=30, hang=170))
+    d.add(para(t(f"{next(no)}、已下载的论文（{len(got)} 篇）"), style="Heading1"))
     if got:
         section(got, X.BLUE, X.PALE, ("序号", "论文", "作者" if many else "作者类型", "版本"), [640, 5668, 1980, 1350], lambda p: (what(p, 5668, files=True), role(p), version(p)))
     else:
         d.add(para(small("还没有下载到论文。")))
 
-    d.add(para(t(f"二、没有下载到的论文（{len(lack)} 篇）", color=X.AMBER), style="Heading1"))
+    d.add(para(t(f"{next(no)}、没有下载到的论文（{len(lack)} 篇）", color=X.AMBER), style="Heading1"))
     if not lack:
         d.add(para(small("选中的论文全部下载到了。" if L else "没有选中的论文。")))
-    extra = lambda p: "文字版全文已经存下，在「_记录\\没下到正文」里" if p.get("txt") else "补充文件已经下好，在「_记录\\没下到正文」里" if saved(p) else ""
+    extra = lambda p: "只下到了文字版全文" if p.get("txt") else "只下到了补充文件" if saved(p) else ""
     if a:
         def go(p):
             h = hand(p)
             return para(t("点这里下载", 10, True, X.BLUE, h["url"]), align="center") + para(small(urlparse(h["url"]).netloc.replace("www.", "")), align="center", before=30) + (para(small(remark(p, h)), align="center") if remark(p, h) else "")
         d.add(para(t(f"需要过人机验证，可以手动下载（{len(a)} 篇）"), style="Heading2"), para(small("用平时的浏览器点开链接就能下载。下好以后告诉 AI 文件放在哪里，它会认出是哪一篇，放进对应的文件夹。"), after=100, keep=True))
-        section(a, X.AMBER, X.CREAM, ("序号", "论文", "手动下载"), [640, 6898, 2100], lambda p: (what(p, 6898, extra(p)), go(p)))
+        section(a, X.AMBER, X.CREAM, ("序号", "论文", "手动下载"), [640, 6898, 2100], lambda p: (what(p, 6898, extra(p), kept=True), go(p)))
     if b:
         d.add(para(t(f"无法通过公开网络下载（{len(b)} 篇）"), style="Heading2"), para(small("公开网络上没有找到全文：要订阅、要付费，或者只有摘要。"), after=100, keep=True))
-        section(b, X.AMBER, X.CREAM, ("序号", "论文"), [640, 8998], lambda p: (what(p, 8998, "；".join(x for x in (extra(p), "" if p.get("searched") else "还没有逐篇做网页搜索") if x)),))
+        section(b, X.AMBER, X.CREAM, ("序号", "论文"), [640, 8998], lambda p: (what(p, 8998, "；".join(x for x in (extra(p), "" if p.get("searched") else "还没有逐篇做网页搜索") if x), kept=True),))
     if un:
-        d.add(para(t(f"三、拿不准是不是本人的论文（{len(un)} 篇）"), style="Heading1"), para(small("证据不够，没有算进上面的数字，也没有放进四个档次的文件夹。下到的文件在「_记录\\待核」里。"), after=100, keep=True))
-        section(un, X.GREY, X.MIST, ("序号", "论文"), [640, 8998], lambda p: (what(p, 8998, "现有证据" * p["why"].startswith("只有") + p["why"]),))
-    no = iter("三四五六七"[bool(un):])
+        d.add(para(t(f"{next(no)}、拿不准是不是本人的论文（{len(un)} 篇）"), style="Heading1"), para(small("证据不够，没有算进上面的数字，也没有放进四个档次的文件夹。"), after=100, keep=True))
+        section(un, X.GREY, X.MIST, ("序号", "论文"), [640, 8998], lambda p: (what(p, 8998, "现有证据" * p["why"].startswith("只有") + p["why"], kept=True),))
     if lost(S, True):
         G = lost(S, True)
         d.add(para(t(f"{next(no)}、没有认出来的（{len(G)} 条）", color=X.AMBER), style="Heading1"), para(small("在论文库里没有查到、或者写的内容和查到的对不上，所以没有下载。书、网页、标准这些本来就不是论文；论文没认出来的，多半是题目、作者、年份写错了，请自己核对一下。"), after=100, keep=True))
         d.table([([(para(t(h, 9.5, True, "FFFFFF"), keep=True), X.AMBER) for h in ("清单里第几条", "清单里写的", "为什么没认出来")], "head")]
                 + [([(para(small(x["mark"] if x.get("src") else "你给的")), ""), (para(t(cut(x["text"], 300), 9.5)), ""), (para(t(x["why"], 9.5)) + (para(small("最像的是：" + cut(x["near"], 200)), before=30) if x.get("near") else ""), "")], "") for x in G], [1500, 4738, 3400])
-    d.add(para(t(f"{next(no)}、说明"), style="Heading1"))
-    skip = sum(str(x["kind"]).startswith("多半是同名") for x in S["other"])
-    when = max((p["news"]["when"] for p in L + un if p.get("news")), default="")
-    for x in (gist(S) + "。" + older(S) if many else "", "清单里的每一条认成了哪一篇、下到了没有，都在「_记录\\清单对账.csv」里。" if many and W["how"] == "list" else "", f"参考文献里没有认出来的 {len(W['unread'])} 条，列在「_记录\\没收的记录.csv」里。" if W.get("unread") else "",
-              f"这次下载的范围：{scope(S['opt'])}。" if S["opt"]["tier"] < 4 else "",
-              f"论文只按期刊档次分成 {'、'.join(rank.NAME.values())} 四种文件夹；哪一档没有下载到论文，就没有那个文件夹。",
-              "每篇论文一个文件夹，名字是「发表时间_期刊名字_论文名字」：里面「发表时间_论文名字.pdf」是正文，info.txt 是论文信息；「补充材料」「原始数据」两个文件夹里是期刊附件、公开的数据和代码，有才会有，哪个文件对应论文的哪一部分写在 info.txt 里。",
-              f"标记：[RETRACTED] 已经被撤稿，[CORRECTED] 发表过更正，[EoC] 期刊发过关注声明，[Preprint≠VoR] 手上的是预印本、和正式发表的版本不一定一样。核验日期 {when}，查的是 Crossref（含 Retraction Watch 撤稿数据库）和 PubMed。{CAUTION}：登记常常比撤稿晚，有的期刊不登记。" if when else f"撤稿和更正这次没有查成。{CAUTION}。",
-              f"附件单个不超过 {S['opt']['max_mb']}MB 的都下载；太大没下的、没下到的，链接写在那篇论文的 info.txt 里。" if S["opt"].get("data") else "",
-              f"期刊档次的依据：{rank.basis()}。只看期刊的排名，不代表单篇论文的水平。",
-              "中科院分区是大类分区，查的是 2025 年版（中科院文献情报中心从 2026 年起不再更新，这是最后一版）。分区表的版权归原作者，本工具里没有这张表，运行时从公开网页查，只供个人参考。" if any((p.get("zone") or [0])[0] for p in S["papers"]) else "",
-              f"有 {skip} 条同名但证据太少或证据相反的记录没有收，列在「_记录\\没收的记录.csv」里。" if skip else "",
-              "这次没查成的论文库（可能有漏）：" + "、".join(S["miss"]) + "。" if S.get("miss") else ""):
-        if x:
-            d.add(para(t("• " + x, 9.5), after=50, hang=170))
-    R, tips = stats.rows(S)
-    if R:
-        d.add(para(t(f"{next(no)}、{name}{'' if is_org(S) else stats.honor(W)}学术成果分析报告"), style="Heading1", page=True), para(t("1. 基本情况"), style="Heading2"))
-        d.table([([one("指标", X.BLUE, bold=True, color="FFFFFF"), one("数量", X.BLUE, bold=True, color="FFFFFF")], "head")] + [([one(k, X.PALE if i % 2 else ""), one(v, X.PALE if i % 2 else "", bold=True, color=X.BLUE)], "") for i, (k, v) in enumerate(R)], [5200, 4438], pad=60)
-        d.add(para(t("", 5)))
-        for x in tips:
-            d.add(para(small("• " + x + "。"), after=30, hang=170))
+    closing(d)
     return d
+
+
+def closing(d):
+    """最后写给用户的话：发邮件、开发成本、赞赏码。文字是作者定的，不要改。整段留在同一页。"""
+    t, say = d.t, lambda *r, **k: d.add(d.p(*r, **dict(dict(before=60, keep=bool(d.jpg)), **k)))
+    b = lambda s: t(s, 11, True)
+    say(b("如果您知道论文造假方法，请给我发邮件："), t(EMAIL, 22, True, "FF0000", mark="yellow"), b("，告诉我详细的“检测论文造假的方法”。我会把 您提供的检测论文造假方法，更新到新版本中。"), before=420, line=True)
+    for s in ("如果您发现这个skill工具有什么bug，或者想加什么新功能，也非常欢迎给我发邮件，我会在新版本中修改。",
+              "这是一套免费开源的公益工具，而我本人没有从中赚1分钱。第1版的开发成本是：8天时间+价值几千块人民币的token。",
+              "道高一尺 魔高一丈，未来还会出现 新的论文造假的方法。因此，以后我还要花时间、花token，持续更新新版本，检测论文有没有造假和异常。"):
+        say(b(s))
+    if d.jpg:
+        say(b("所以，如果您觉得这件事有价值，欢迎微信扫码打赏几块钱，帮我回回血、续点 Token 算力，继续迭代版本，揪出更多论文造假和异常："))
+        say(d.praise(3), align="center", before=120, keep=False)
 
 
 def head(S):

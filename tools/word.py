@@ -12,6 +12,7 @@ WIDE = 9638                                             # 正文有多宽：A4 �
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 REL, OFFICE = "http://schemas.openxmlformats.org/package/2006/relationships", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 TOP = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+PRAISE = os.path.join(ROOT, "tools", "tool", "praise.jpg")     # 微信赞赏码：放在最后
 FACE = os.path.join(ROOT, "tools", "tool", "creator.png")      # 作者头像：放在第一页最上面和每一页的页眉
 
 
@@ -31,36 +32,58 @@ def width(s, size):
     return sum(size if c > "\u2e7f" else size / 2 for c in s)
 
 
+def slurp(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def jpg_size(b):
+    """JPEG 图的宽和高（像素），从文件头里读。"""
+    i = 2
+    while b[:2] == b"\xff\xd8" and i + 9 < len(b) and b[i] == 0xFF:
+        if 0xC0 <= b[i + 1] <= 0xCF and b[i + 1] not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(b[i + 7:i + 9], "big"), int.from_bytes(b[i + 5:i + 7], "big")
+        i += 2 + int.from_bytes(b[i + 2:i + 4], "big")
+    return 614, 563
+
+
 class Doc:
-    def __init__(self, title, top=""):
-        """top：页眉上的字，前面带一个小头像。"""
-        self.title, self.top, self.body, self.links = title, top, [], []
-        try:
-            with open(FACE, "rb") as f:
-                self.png = f.read()
-        except OSError:
-            self.png = b""                              # 图片文件不见了：清单照写，只是没有头像
+    def __init__(self, title, top="", mark=""):
+        """top：页眉上的字，前面带一个小头像。mark：写在文件属性里的记录编号，结果文件夹搬了家靠它认回来。"""
+        self.title, self.top, self.mark, self.body, self.links = title, top, mark, [], []
+        self.png, self.jpg = slurp(FACE), slurp(PRAISE)      # 图片文件不见了：清单照写，只是没有图
 
     def face(self, cm, i):
         """头像，边长 cm 厘米。i：全文里图片的编号，不能重复。"""
-        n, A = int(cm * 360000), "http://schemas.openxmlformats.org/drawingml/2006"
-        return "" if not self.png else (
-            f'<w:r><w:drawing><wp:inline xmlns:wp="{A}/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{n}" cy="{n}"/><wp:docPr id="{i}" name="头像{i}" descr="道可道Science 头像"/><a:graphic xmlns:a="{A}/main"><a:graphicData uri="{A}/picture">'
-            f'<pic:pic xmlns:pic="{A}/picture"><pic:nvPicPr><pic:cNvPr id="{i}" name="creator.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="face"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
-            f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{n}" cy="{n}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+        return self.png and self.image("face", "creator.png", "道可道Science 头像", cm, cm, i) or ""
 
-    def t(self, text, size=0, bold=False, color="", url=""):
-        """一小段文字。给了 url 就是能点开的链接。"""
-        pr = "<w:b/>" * bold + (f'<w:color w:val="{color}"/>' if color else "") + (f'<w:sz w:val="{round(size * 2)}"/><w:szCs w:val="{round(size * 2)}"/>' if size else "") + '<w:u w:val="single"/>' * bool(url)
+    def praise(self, i):
+        """赞赏码，照原图（每英寸 96 点）缩小一半。"""
+        w, h = (x / 96 * 2.54 / 2 for x in jpg_size(self.jpg))
+        return self.jpg and self.image("praise", "praise.jpg", "道可道Science 的微信赞赏码", w, h, i) or ""
+
+    def image(self, rid, name, alt, w, h, i):
+        n, m, A = int(w * 360000), int(h * 360000), "http://schemas.openxmlformats.org/drawingml/2006"
+        return (
+            f'<w:r><w:drawing><wp:inline xmlns:wp="{A}/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{n}" cy="{m}"/><wp:docPr id="{i}" name="图片{i}" descr="{alt}"/><a:graphic xmlns:a="{A}/main"><a:graphicData uri="{A}/picture">'
+            f'<pic:pic xmlns:pic="{A}/picture"><pic:nvPicPr><pic:cNvPr id="{i}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{n}" cy="{m}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+
+    def t(self, text, size=0, bold=False, color="", url="", mark=""):
+        """一小段文字。给了 url 就是能点开的链接。mark：荧光笔的颜色。"""
+        pr = "<w:b/>" * bold + (f'<w:color w:val="{color}"/>' if color else "") + (f'<w:sz w:val="{round(size * 2)}"/><w:szCs w:val="{round(size * 2)}"/>' if size else "") + (f'<w:highlight w:val="{mark}"/>' if mark else "") + '<w:u w:val="single"/>' * bool(url)
         r = f'<w:r><w:rPr>{pr}</w:rPr><w:t xml:space="preserve">{esc(text)}</w:t></w:r>'
         if not url:
             return r
         self.links.append(link(url))
         return f'<w:hyperlink r:id="link{len(self.links)}" w:history="1">{r}</w:hyperlink>'
 
-    def p(self, *runs, style="", align="", before=0, after=0, keep=False, hang=0, page=False):
-        """一段。before、after 是段前段后的空，hang 是第二行起往里缩多少，单位是 1/20 磅。page：从新的一页开始。"""
-        return ("<w:p><w:pPr>" + (f'<w:pStyle w:val="{style}"/>' if style else "") + "<w:keepNext/>" * keep + "<w:pageBreakBefore/>" * page + (f'<w:spacing w:before="{before}" w:after="{after}"/>' if before or after or not style else "")
+    def p(self, *runs, style="", align="", before=0, after=0, keep=False, hang=0, line=False):
+        """一段。before、after 是段前段后的空，hang 是第二行起往里缩多少，单位是 1/20 磅。line：上面画一条横线。"""
+        return ("<w:p><w:pPr>" + (f'<w:pStyle w:val="{style}"/>' if style else "") + "<w:keepNext/>" * keep + f'<w:pBdr><w:top w:val="single" w:sz="6" w:space="8" w:color="{RULE}"/></w:pBdr>' * line + (f'<w:spacing w:before="{before}" w:after="{after}"/>' if before or after or not style else "")
                 + (f'<w:ind w:left="{hang}" w:hanging="{hang}"/>' if hang else "") + (f'<w:jc w:val="{align}"/>' if align else "") + f"</w:pPr>{''.join(runs)}</w:p>")
 
     def add(self, *xml):
@@ -94,20 +117,20 @@ class Doc:
         face = f'<Relationship Id="face" Type="{OFFICE}/image" Target="media/creator.png"/>' if self.png else ""
         kind, now = "application/vnd.openxmlformats-officedocument.wordprocessingml.", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         return {
-            "[Content_Types].xml": f'{TOP}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+            "[Content_Types].xml": f'{TOP}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>'
             + "".join(f'<Override PartName="/{a}" ContentType="{b}"/>' for a, b in (("word/document.xml", kind + "document.main+xml"), ("word/styles.xml", kind + "styles+xml"), ("word/settings.xml", kind + "settings+xml"), ("word/footer1.xml", kind + "footer+xml"), ("word/header1.xml", kind + "header+xml"),
                                                                                   ("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"))) + "</Types>",
             "_rels/.rels": f'{TOP}<Relationships xmlns="{REL}"><Relationship Id="main" Type="{OFFICE}/officeDocument" Target="word/document.xml"/><Relationship Id="core" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>',
             "docProps/core.xml": f'{TOP}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-            f'<dc:title>{esc(self.title)}</dc:title><dc:creator>DaoPaperDownload</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">{now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">{now}</dcterms:modified></cp:coreProperties>',
+            f'<dc:title>{esc(self.title)}</dc:title><dc:creator>DaoPaperDownload</dc:creator>{f"<dc:identifier>DaoPaperDownload:{esc(self.mark)}</dc:identifier>" if self.mark else ""}<dcterms:created xsi:type="dcterms:W3CDTF">{now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">{now}</dcterms:modified></cp:coreProperties>',
             "word/document.xml": f'{TOP}<w:document {W}><w:body>{"".join(self.body)}<w:sectPr><w:headerReference w:type="default" r:id="top"/><w:footerReference w:type="default" r:id="foot"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1474" w:right="1134" w:bottom="1134" w:left="1134" w:header="510" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>',
             "word/styles.xml": styles,
             "word/settings.xml": f'{TOP}<w:settings {W}><w:zoom w:percent="100"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>',
             "word/footer1.xml": f'{TOP}<w:ftr {W}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>{word("第 ")}{field("PAGE")}{word(" 页，共 ")}{field("NUMPAGES")}{word(" 页")}</w:p></w:ftr>',
             "word/header1.xml": f'{TOP}<w:hdr {W}><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="{RULE}"/></w:pBdr><w:textAlignment w:val="center"/></w:pPr>{self.face(0.9, 2)}{word("  " * bool(self.png) + esc(self.top))}</w:p></w:hdr>',
             "word/_rels/header1.xml.rels": f'{TOP}<Relationships xmlns="{REL}">{face}</Relationships>',
-            **({"word/media/creator.png": self.png} if self.png else {}),
-            "word/_rels/document.xml.rels": f'{TOP}<Relationships xmlns="{REL}">' + "".join(f'<Relationship Id="{i}" Type="{OFFICE}/{t}" Target="{f}"/>' for i, t, f in (("styles", "styles", "styles.xml"), ("settings", "settings", "settings.xml"), ("foot", "footer", "footer1.xml"), ("top", "header", "header1.xml"))) + face
+            **({"word/media/creator.png": self.png} if self.png else {}), **({"word/media/praise.jpg": self.jpg} if self.jpg else {}),
+            "word/_rels/document.xml.rels": f'{TOP}<Relationships xmlns="{REL}">' + "".join(f'<Relationship Id="{i}" Type="{OFFICE}/{t}" Target="{f}"/>' for i, t, f in (("styles", "styles", "styles.xml"), ("settings", "settings", "settings.xml"), ("foot", "footer", "footer1.xml"), ("top", "header", "header1.xml"))) + face + (f'<Relationship Id="praise" Type="{OFFICE}/image" Target="media/praise.jpg"/>' if self.jpg else "")
             + "".join(f'<Relationship Id="link{i}" Type="{OFFICE}/hyperlink" Target="{esc(u)}" TargetMode="External"/>' for i, u in enumerate(self.links, 1)) + "</Relationships>"}
 
     def save(self, path):

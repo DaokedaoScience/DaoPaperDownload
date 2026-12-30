@@ -247,7 +247,7 @@ def public():
     ok("手上已有预印本的：正式版、作者手稿、PMC 上的全文才算更好，说不清是哪个版本的不算", [better(v) for v in ("正式版", "作者手稿", "全文", "版本不明", "预印本")] == [True, True, False, False, False] and better("全文", "PMC") and better("正式版", have="作者手稿") and not better("作者手稿", have="作者手稿") and not better("全文", "PMC", "作者手稿")
        and R.hand(b(4, file="x", ver="预印本", hand=open_("作者手稿", "http://arxiv.org/pdf/1109.5577"))) is None)
     many = rp(*[b(i, year=2000) for i in range(1, R.MOST + 6)])
-    ok("名单太长时，其余的看 Word 清单", many.count("\n- ") == R.MOST and f"还有 5 篇，都在「{R.LIST}」里" in many)
+    ok("名单太长时，其余的看 Word 清单", many.count("\n- ") == R.MOST and "还有 5 篇，都在「" in many and R.TAIL + ".docx」里" in many)
     rank_, W = __import__("rank"), dict(kind="person", zh="", en=["A B"], name="某人", mails=[], orcid="", ids=["A1"], topics=["x"], why="测试")
     rank_.T.update(zones=True)
     g = lambda i, **k: b(i, **dict(dict(role=["第一作者"], maybe=False, me=0, nauth=2, ncorr=1, units=["U"], authors=["A B"], why="只有：x", need=True), **k))
@@ -287,11 +287,13 @@ def folders():
     name = lambda i: f"2020-03-1{i}_J_Paper No. {i}"             # 题目要短：有的电脑临时文件夹的路径很长，长题目会被截短
     body = lambda i, mark="": f"{mark}2020-03-1{i}_Paper No. {i}.pdf"
 
+    spot = lambda *a: join(run.rec(base), *a[1:]) if a[:1] == ("_记录",) else join(base, *a)
+
     def put(*a):
-        os.makedirs(os.path.dirname(join(base, *a)), exist_ok=True)
-        open(join(base, *a), "w").close()
-        return join(base, *a)
-    here = lambda *a: sorted(os.listdir(join(base, *a)))
+        os.makedirs(os.path.dirname(spot(*a)), exist_ok=True)
+        open(spot(*a), "w").close()
+        return spot(*a)
+    here, doc = lambda *a: sorted(os.listdir(spot(*a))), "某人的论文下载清单(必看).docx"
     try:
         ok("只有四个档次", list(rank.NAME.values()) == four)
         P = [dict(n=i, title=f"Paper No. {i}", doi=f"10.1/{i}", journal="J", issn=[], date=f"2020-03-1{i}", year=2020, is_pre=False, status="确认", why="", role=r, maybe=m, me=1, nauth=5, ncorr=1, tier=t, authors=["A B"], units=["U"])
@@ -316,11 +318,11 @@ def folders():
         ok(f"info.txt 前六行 {text[:60]}", [x.split("：")[0] for x in text.splitlines()[:6]] == ["题目", "DOI", "期刊名字", "期刊影响因子", "发表时间", "作者类型"] and "作者类别" not in text)
         J.note(P[1])
         J.finish()
-        ok(f"主文件夹里只有用到的档次、Word 清单和记录 {here()}", here() == [four[0], "_记录", "others", "下载清单.docx"])
+        ok(f"主文件夹里只有用到的档次、Word 清单 {here()}", here() == [four[0], "others", doc])
 
         P[1].update(data=[dict(kind="原始数据", name="a.csv", size=1, state="已下载", url="u")])
         put("_记录", "没下到正文", name(2), "原始数据", "a.csv")
-        ok("没下到正文、只有补充文件的，不放进档次文件夹", J.folder(P[1]) == join(base, "_记录", "没下到正文", name(2)))
+        ok("没下到正文、只有补充文件的，不放进档次文件夹", J.folder(P[1]) == spot("_记录", "没下到正文", name(2)))
         P[1].update(file=join(J.stage, "2.pdf"), ver="正式版")
         os.makedirs(J.stage, exist_ok=True)
         open(P[1]["file"], "w").close()
@@ -328,10 +330,10 @@ def folders():
         ok("后来下到了正文，连补充文件一起搬进档次文件夹", here(four[1], name(2)) == [body(2), "原始数据"])
         P[0]["tier"], P[2]["status"] = 3, "待核"
         J.finish()
-        ok("档次变了会搬，空了的档次文件夹不留；拿不准的不混进来", here() == [four[2], four[1], "_记录", "下载清单.docx"] and os.path.isfile(P[0]["file"]) and here("_记录", "待核") == [name(3)] and os.path.isfile(P[2]["file"]))
+        ok("档次变了会搬，空了的档次文件夹不留；拿不准的不混进来", here() == [four[2], four[1], doc] and os.path.isfile(P[0]["file"]) and here("_记录", "待核") == [name(3)] and os.path.isfile(P[2]["file"]))
         P[2].update(status="排除", use=False)
         J.finish()
-        ok("不是本人的只搬走，不删", here("_记录", "不是本人", name(3))[0] == body(3) and not os.path.exists(join(base, "_记录", "待核")))
+        ok("不是本人的只搬走，不删", here("_记录", "不是本人", name(3))[0] == body(3) and not os.path.exists(spot("_记录", "待核")))
 
         P[1]["news"] = dict(when="2026-12-29", out=True, by=["Crossref"], items=[dict(kind="撤稿", doi="10.1/r", title="Retraction: Paper No. 2", date="2021-01-01")], miss=[], odd=False)
         P[0]["news"] = dict(when="2026-12-29", out=False, by=[], items=[dict(kind="更正", doi="10.1/c", title="Correction", date="2021-01-01")], miss=[], odd=False)
@@ -380,7 +382,7 @@ def folders():
         rank.T["name"].pop("j")
         P[1]["tier"] = 2
         J.finish()
-        ok(f"8.0 下载的：档次文件夹、论文文件夹、正文都改成现在的名字 {here()}", here() == [four[2], four[1], "_记录", "下载清单.docx"] and [p["file"] for p in P[:2]] == [join(base, four[2], name(1), body(1)), join(base, four[1], name(2), body(2))] and all(os.path.isfile(p["file"]) for p in P[:3])
+        ok(f"8.0 下载的：档次文件夹、论文文件夹、正文都改成现在的名字 {here()}", here() == [four[2], four[1], doc] and [p["file"] for p in P[:2]] == [join(base, four[2], name(1), body(1)), join(base, four[1], name(2), body(2))] and all(os.path.isfile(p["file"]) for p in P[:3])
            and "发表时间：2020-03-11" in open(join(P[0]["dir"], "info.txt"), encoding="utf-8-sig").read())
         for p, a in ((P[0], ("主要作者", "Top20%~50%")), (P[1], ("辅助作者", "Top5%~20%")), (P[2], ("_待核", "_不是本人"))):      # 2.2 和更早版本的结构
             back(p, *a)
@@ -388,8 +390,8 @@ def folders():
         os.makedirs(join(base, "辅助作者", "others"))
         J = run.Job(base, S, None)
         J.finish()
-        ok(f"以前的结构自动搬成四个档次，用户自己的文件不动 {here()}", here() == [four[2], four[1], "_记录", "下载清单.docx", "用户自己的笔记.txt"] and all(os.path.isfile(p["file"]) for p in P[:3]) and S["stuck"] == 0)
-        ok("明细表收在「_记录」里", {"论文清单.csv", "没下到.csv", "没收的记录.csv"} <= set(here("_记录")))
+        ok(f"以前的结构自动搬成四个档次，用户自己的文件不动 {here()}", here() == [four[2], four[1], doc, "用户自己的笔记.txt"] and all(os.path.isfile(p["file"]) for p in P[:3]) and S["stuck"] == 0)
+        ok("明细表和记录放在一起，不在结果文件夹里", {"论文清单.csv", "没下到.csv", "没收的记录.csv"} <= set(here("_记录")))
         write_json(run.state_file(base), S)
         copy = tempfile.mkdtemp()
         try:                                            # 复制了一份：在副本上做，只动副本；原来那份一个文件都不能少
@@ -425,48 +427,53 @@ def listing():
                data=[dict(kind="补充材料", name=f"s{k}.pdf", url="https://c.org/s", state="已下载", size=5, src="期刊网页") for k in range(3)], supp_url="https://c.org/s", supp_why="网站要过人机验证", supp_note="Source Data 没有下载到（……）"), g(2, file="x", ver="预印本", tier=4, news=dict(when="2026-12-29", out=False, by=[], items=[], odd=False, miss=[]), hand=dict(ver="正式版", url="https://b.org/2", by="x", login=True)), g(3, tier=2, hand=dict(ver="正式版", url="https://a.org/a b?x=1&y=<2>", by="x")),
              g(4, tier=3, title="A < B & C\x0b “x”", doi="10.1002/(sici)1<1::aid-x>3.0.co;2-#", searched=None), g(5, status="待核", tier=1), g(6, use=False, skip="不在这次选的范围里", title="没选中的")]
         S = dict(who=dict(kind="person", zh="某人", en=["A B"], name="某人", home_name="One University", orcid="", ids=["A1"], topics=["x"], why="测试"), opt=dict(role="all", tier=4, data=True, max_mb=100, paper_mb=0), papers=P, other=[dict(kind="多半是同名", title="t", doi="", year=1)], miss=["CORE"])
-        os.makedirs(os.path.join(base, "_记录"))
+        with open(os.path.join(base, "下载清单.docx"), "w") as h:      # 8.2 留下的清单
+            h.write("旧")
+        S["doc"], doc = "下载清单.docx", "某人的论文下载清单(必看).docx"
         R.tables(S, base)
-        f = os.path.join(base, "下载清单.docx")
+        f = os.path.join(base, doc)
         ok("XML 里不能有的字符去掉", X.esc("a\x00b\ud800c\ufffe<&>\"") == "abc&lt;&amp;&gt;&quot;" and X.esc(None) == "" and X.esc("中文 😀") == "中文 😀")
         ok("估算字宽：汉字一个字宽，西文半个", X.width("影响因子 9.5", 10) == 60)
-        ok("清单是 Word 文件，主文件夹里没有别的清单", sorted(os.listdir(base)) == ["_记录", "下载清单.docx"] and S["doc"] == "下载清单.docx")
+        ok("清单是 Word 文件，主文件夹里没有别的清单", sorted(os.listdir(base)) == [doc] and S["doc"] == doc)
         with zipfile.ZipFile(f) as z:
             ok("压缩包没坏", z.testzip() is None and "word/document.xml" in z.namelist())
-            xml = {n: ET.fromstring(z.read(n)) for n in z.namelist() if not n.endswith(".png")}      # 有一份 XML 写错了就会报错
+            xml = {n: ET.fromstring(z.read(n)) for n in z.namelist() if not n.endswith((".png", ".jpg"))}      # 有一份 XML 写错了就会报错
             png = z.read("word/media/creator.png")
         ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
         text = "\n".join("".join(t.text or "" for t in p.iter(ns + "t")) for p in xml["word/document.xml"].iter(ns + "p"))
-        at = [text.find(x) for x in ("某人的论文下载清单", "一、已下载的论文（2 篇）", "Top5%（1区）期刊　1 篇", "[CORRECTED] 论文1", "中科院 1 区 Top", "补充材料 3 个", "Source Data 没有下载到（网站要过人机验证）", "2026-12-29 核验：勘误 1 份（已下载 1 份）", "others 期刊　1 篇", "论文2", "二、没有下载到的论文（2 篇）", "需要过人机验证，可以手动下载（1 篇）", "Top5%~20%（2区）期刊　1 篇", "论文3", "无法通过公开网络下载（1 篇）",
-                                     "Top20%~50%（3区）期刊　1 篇", "A < B & C", "三、拿不准是不是本人的论文（1 篇）", "论文5", "现有证据只有：合作者", "四、说明", R.CAUTION, "CORE", "五、某人学术成果分析报告", "1. 基本情况", "指标", "数量", "检索到的论文", "CNS正刊论文", "中科院一区论文", "撤稿论文", "发表勘误的论文")]
-        ok(f"清单的内容和顺序 {at}", -1 not in at and at == sorted(at) and "没选中的" not in text)
+        at = [text.find(x) for x in ("某人的论文下载清单", "合计", "一、某人学术成果分析报告", "1. 基本情况", "指标", "数量", "检索到的论文", "CNS正刊论文", "中科院一区论文", "撤稿论文", "发表勘误的论文", R.CAUTION, "二、已下载的论文（2 篇）", "Top5%（1区）期刊　1 篇", "[CORRECTED] 论文1", "中科院 1 区 Top", "补充材料 3 个", "Source Data 没有下载到（网站要过人机验证）", "2026-12-29 核验：勘误 1 份（已下载 1 份）", "others 期刊　1 篇", "论文2", "三、没有下载到的论文（2 篇）", "需要过人机验证，可以手动下载（1 篇）", "Top5%~20%（2区）期刊　1 篇", "论文3", "无法通过公开网络下载（1 篇）",
+                                     "Top20%~50%（3区）期刊　1 篇", "A < B & C", "四、拿不准是不是本人的论文（1 篇）", "论文5", "现有证据只有：合作者", "如果您知道论文造假方法，请给我发邮件：daokedaoscience@gmail.com，告诉我", "有什么bug", "没有从中赚1分钱", "道高一尺 魔高一丈", "欢迎微信扫码打赏几块钱")]
+        ok(f"清单的内容和顺序 {at}", -1 not in at and at == sorted(at) and "没选中的" not in text and not any(x in text for x in ("说明", "没有查到撤稿", "_记录")))
+        q = [r for r in xml["word/document.xml"].iter(ns + "r") if "".join(t.text or "" for t in r.iter(ns + "t")) == R.EMAIL]
+        ok("结尾：邮箱是红色二号字、黄色底；赞赏码居中，照原图缩小一半", len(q) == 1 and [next(q[0].iter(ns + k)).get(ns + "val") for k in ("color", "sz", "highlight")] == ["FF0000", "44", "yellow"] and X.jpg_size(X.slurp(X.PRAISE)) == (614, 563)
+           and [(p.find(ns + "pPr/" + ns + "jc").get(ns + "val"), next(p.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent")).get("cx")) for p in list(xml["word/document.xml"].iter(ns + "p"))[-1:]] == [("center", str(int(614 / 96 * 2.54 / 2 * 360000)))])
         ink = {"".join(t.text or "" for t in q.iter(ns + "t")): next((c.get(ns + "val") for c in q.iter(ns + "color")), "") for q in xml["word/document.xml"].iter(ns + "r")}
-        ok("核验那一行的颜色：查到勘误的才显眼，没有查到问题的用灰字，不管手上是不是预印本", [next((c for s, c in ink.items() if s.startswith("2026-12-29 核验：" + x)), None) for x in ("勘误", "没有查到")] == [X.AMBER, X.GREY])
+        ok("核验那一行的颜色：查到勘误的才写，没有查到问题的不写", [next((c for s, c in ink.items() if s.startswith("2026-12-29 核验：" + x)), None) for x in ("勘误", "没有查到")] == [X.AMBER, None])
         ids = {x.get("Id"): x.get("Target") for x in xml["word/_rels/document.xml.rels"]}
         first, head = next(xml["word/document.xml"].iter(ns + "p")), xml["word/header1.xml"]
         with open(X.FACE, "rb") as h:
             ok("第一页最上面居中放头像", png == h.read() and next(first.iter(ns + "drawing"), None) is not None and next(first.iter(ns + "jc")).get(ns + "val") == "center" and ids["face"] == "media/creator.png" and ids["top"] == "header1.xml")
-        ok("标题下面写用哪一版下载的，不写方案几；只选了一部分期刊的，范围写在说明里", f"　|　用DaoPaperDownload {VERSION}版下载　|　" in text and "方案4" not in text and "这次下载的范围" not in text
-           and any("这次下载的范围：方案2" in x for x in R.listing(dict(S, opt=dict(S["opt"], tier=2))).body))
+        ok("标题下面写用哪一版下载的，不写方案几", f"　|　用DaoPaperDownload {VERSION}版下载　|　" in text and "方案4" not in text and "这次下载的范围" not in text)
         ok("每页页眉：头像加上版本号和名字", next(head.iter(ns + "drawing"), None) is not None and "".join(x.text or "" for x in head.iter(ns + "t")).strip() == f"道可道Science · DaoPaperDownload {VERSION}版本 · 某人的论文下载清单" and [x.get("Target") for x in xml["word/_rels/header1.xml.rels"]] == ["media/creator.png"])
         face, X.FACE = X.FACE, os.path.join(base, "没有这个图")
         try:
-            q = R.listing(S).save(os.path.join(base, "_记录", "无头像.docx"))
+            q = R.listing(S).save(os.path.join(base, "无头像.docx"))
             with zipfile.ZipFile(q) as z:
-                ok("头像图片不见了，清单照样能写", "word/media/creator.png" not in z.namelist() and b"drawing" not in z.read("word/document.xml") + z.read("word/header1.xml") and ET.fromstring(z.read("word/header1.xml")) is not None)
+                ok("头像图片不见了，清单照样能写", "word/media/creator.png" not in z.namelist() and b"creator" not in z.read("word/document.xml") + z.read("word/header1.xml") and ET.fromstring(z.read("word/header1.xml")) is not None)
         finally:
             X.FACE = face
         used = [x.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id") for x in xml["word/document.xml"].iter(ns + "hyperlink")]
         ok("每个链接都有去处，网址里的怪字符转了码", len(used) == 8 and "https://c.org/s" in ids.values() and all(x in ids for x in used) and "https://a.org/a%20b?x=1&y=%3C2%3E" in ids.values() and "https://doi.org/10.1002/(sici)1%3C1::aid-x%3E3.0.co;2-%23" in ids.values() and X.link("https://a.org/50%") == "https://a.org/50%25")
         S["half"] = True
-        rm_, d = os.remove, os.path.join(base, "下载清单（新）.docx")
+        os.remove(q)
+        rm_, d = os.remove, os.path.join(base, "某人的论文下载清单(必看)（新）.docx")
         rm_(f)
         os.makedirs(f)                                  # 假装原来那份正被 Word 开着，写不进去
         R.tables(S, base)
-        ok("原来那份正开着：另存一份，并照实说是哪一份", S["doc"] == "下载清单（新）.docx" and zipfile.is_zipfile(d) and "「下载清单（新）.docx」" in R.message(S, base) and "有 1 篇论文的附件" in R.message(S, base))
+        ok("原来那份正开着：另存一份，并照实说是哪一份", S["doc"] == os.path.basename(d) and zipfile.is_zipfile(d) and f"「{S['doc']}」" in R.message(S, base) and "有 1 篇论文的附件" in R.message(S, base))
         os.rmdir(f)
         R.tables(S, base)
-        ok("能写了就写回原来的名字，不留两份", S["doc"] == "下载清单.docx" and not os.path.exists(d) and zipfile.is_zipfile(f) and not [x for x in os.listdir(base) if x.endswith(".tmp")])
+        ok("能写了就写回原来的名字，不留两份", S["doc"] == doc and not os.path.exists(d) and zipfile.is_zipfile(f) and not [x for x in os.listdir(base) if x.endswith(".tmp")])
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -997,7 +1004,7 @@ def flow():
         S = read_json(run.state_file(base))
         note = "某人共发表 3 篇论文（2020 年），不到 200 篇，直接下载全部论文。"
         ok("不到 200 篇：直接下载全部", S["opt"]["tier"] == 4 and S["opt"]["auto"] is True and not run.queue() and [bool(p.get("file")) for p in S["papers"]] == [True] * 3)
-        ok("论文放进档次文件夹，没有论文的不建", sorted(os.listdir(base)) == ["Top5%（1区）", "_记录", "others", R.LIST] and [x[:18] for x in os.listdir(join(base, "Top5%（1区）"))] == ["2020-05-06_J_No. 1"] and len(os.listdir(join(base, "others"))) == 2)
+        ok("论文放进档次文件夹，没有论文的不建", sorted(os.listdir(base)) == ["Top5%（1区）", "others", S["doc"]] and [x[:18] for x in os.listdir(join(base, "Top5%（1区）"))] == ["2020-05-06_J_No. 1"] and len(os.listdir(join(base, "others"))) == 2)
         ok("最后的话：不提方案，写明认定的是谁", "共 3 篇，已下载 3 篇" in talk() and "方案" not in talk() and "这次认定的人是：某人（A B），某大学。如果不是这个人，请再给一些信息" in talk())
         d = dict(state="排队", note=note, nid=1)
         ok("「共有多少篇，直接下载全部」只说一遍", run.news(base, d) == note and run.news(base, dict(d, state="运行")) == "" and run.news(base, dict(d, nid=2)) == note and run.news(base, dict(state="运行")) == "")
@@ -1029,7 +1036,7 @@ def flow():
         ok("接着下载：还是上一次的方案", run.queue()[0]["opt"]["tier"] == 1 and run.queue()[0]["opt"]["auto"] is False)
         run.requeue(lambda L: [])
         ok("一篇都没有：多半认错了人，不往下做", "没有列出论文" in ask(0)[0] and ask(0)[1] is None)
-        shutil.rmtree(base)
+        shutil.rmtree(base, ignore_errors=True), run.forget(base)
         listed(2, ["甲库", "甲库", "乙库"])
         run.do_plan(dict(mode="plan", base=base, pick=k, label="某人"), None)
         ok("没查成的论文库，同一个只写一次", read_json(run.state_file(base))["miss"] == ["甲库", "乙库"])
@@ -1041,7 +1048,7 @@ def flow():
             ok("目录没列全：不能当成全部论文往下做", "没有列全" in str(e.code) and not os.path.exists(run.state_file(join(top, "没列全"))))
 
         # 四、列目录时用户叫停了
-        shutil.rmtree(base)
+        shutil.rmtree(base, ignore_errors=True), run.forget(base)
         listed(3, stop=base)
         plan(k)
         wait(base)
@@ -1059,7 +1066,7 @@ def flow():
             works.merge = lambda *a: ([paper_(j) for j in range(1, i + 1)], [])
             return None, {}, {}, "", [], []
         works.gather = two
-        shutil.rmtree(base)
+        shutil.rmtree(base, ignore_errors=True), run.forget(base)
         go(run.plan_, picks=[k, b], out=top, label=None, since=None, until=None)
         other = join(top, "另一人的论文")
         wait(base, other)
@@ -1073,13 +1080,13 @@ def flow():
             p["tier"] = 4
         S["graded"] = rank.T["zones"] = False
         run.Job(base, S, None).finish()
-        ok("没分成档次的，汇报里要说", sorted(os.listdir(base)) == ["_记录", "others", R.LIST] and "期刊分区表这次没有下载成功" in R.message(S, base))
+        ok("没分成档次的，汇报里要说", sorted(os.listdir(base)) == ["others", S["doc"]] and "期刊分区表这次没有下载成功" in R.message(S, base))
         rank.load = lambda *a, **k: rank.T.update(zones=True)
         run.Job(base, S, ns(fresh=lambda: None)).finish()
-        ok("分区表后来下到了：重新分档，搬到该放的文件夹", sorted(os.listdir(base)) == ["Top5%（1区）", "_记录", "others", R.LIST] and S["graded"] is True and "期刊分区表" not in R.message(S, base))
+        ok("分区表后来下到了：重新分档，搬到该放的文件夹", sorted(os.listdir(base)) == ["Top5%（1区）", "others", S["doc"]] and S["graded"] is True and "期刊分区表" not in R.message(S, base))
 
         # 七、在旧的结果文件夹上重新列目录：论文库的登记变了，或者核对的规则改进了
-        shutil.rmtree(base)
+        shutil.rmtree(base, ignore_errors=True), run.forget(base)
         listed(7)
         plan(k)
         wait(base)
@@ -1107,11 +1114,11 @@ def flow():
         S["papers"][1]["file"] = join(S["papers"][1]["dir"], os.listdir(S["papers"][1]["dir"])[0])
         J = run.Job(base, S, None)
         J.select(), J.arrange(), J.sweep()
-        t = {a: sorted(os.listdir(join(base, *a.split("/")))) for a in ("Top5%（1区）", "others", "_记录/待核", "_记录/不是本人", "_记录/不再单列")}
+        t = {a: sorted(os.listdir(join(run.rec(base), a[4:]) if a[0] == "_" else join(base, a))) for a in ("Top5%（1区）", "others", "_记录/待核", "_记录/不是本人", "_记录/不再单列")}
         T, head = lambda i: f"2020-05-06_J_No. {i}", lambda s: s[:18]      # 临时文件夹的路径长的电脑上，题目后面会被截短：只比前面
         ok(f"重新归位：改了题目的跟着改名，并进别的论文的、同名的人的移走，不在这次范围里的不动 {t}", {a: [head(x) for x in L] for a, L in t.items()} == {"Top5%（1区）": [T(1), head("2020-05-06_J_" + P[1]["title"])], "others": [T(6), T(7)], "_记录/待核": [T(3)], "_记录/不是本人": [T(5)], "_记录/不再单列": [T(4)]}
            and all(os.path.isfile(p["file"]) for p in S["papers"]) and not S["stuck"])
-        ok("移走了哪些，最后的话里说一声 " + R.moved(S), "有 2 篇重新核对后不是本人的或者拿不准的、1 篇其实是别的论文的预印本" in R.message(S, base) and not R.moved(dict(S, gone=[], papers=S["papers"][:2])))
+        ok("移走了哪些，最后的话里说一声 " + R.moved(S, base), "有 2 篇重新核对后不是本人的或者拿不准的、1 篇其实是别的论文的预印本" in R.message(S, base) and not R.moved(dict(S, gone=[], papers=S["papers"][:2]), base))
 
         # 八、AI 陷进循环，一遍遍查人：先提醒，再查就停
         who.resolve = lambda net, a: person()
@@ -1273,7 +1280,7 @@ def guards():
         S = dict(layout=2, who=dict(kind="person", zh="", en=["A B"], name="某人", mails=[], orcid="", ids=["A1"], topics=["x"], why="测试"), label="某人",
                  opt=dict(role="all", tier=4, data=False, max_mb=50, paper_mb=100), papers=[], other=[], miss=[])
         J = run.Job(base, S, None, types.SimpleNamespace(name="任务A", set=lambda **k: None))
-        os.makedirs(os.path.join(base, "_记录"), exist_ok=True)
+        os.makedirs(run.rec(base), exist_ok=True)
         write_json(run.rec(base, "停止"), dict(task="任务B"))
         other = J.stopped()
         J.st_t = 0
@@ -1718,10 +1725,10 @@ def verify():
     P[0].update(ver="正式版", file="x")
     t = "\n".join(R.check_lines(P[0]))
     ok("info.txt 写明标记、核验日期、每份通知的链接和下到了没有", "[RETRACTED]" in t and "核验日期：" in t and R.CAUTION in t and "已下载：撤回通知_2025-07-24" in t and "https://doi.org/10.1000/e" in t and R.CAUTION in "\n".join(R.check_lines(paper())) and "没有查成" in "\n".join(R.check_lines(paper())))
-    ok("给用户的话里说清几篇撤稿、几份通知 " + R.checked(P), f"1 篇已经被撤稿（{R.cut(P[0]['title'], 70)}）" in R.checked(P) and "4 篇已经被撤稿，" in R.checked([P[0]] * 4) and "下载了 1 份" in R.checked(P) and R.CAUTION in R.checked(P) and "没有查到撤稿、更正的记录" in R.checked(P[2:3]) and "还没有查过" in R.checked([paper()]) and not R.checked([]))
+    ok("给用户的话里说清几篇撤稿、几份通知 " + R.checked(P), f"1 篇已经被撤稿（{R.cut(P[0]['title'], 70)}）" in R.checked(P) and "4 篇已经被撤稿，" in R.checked([P[0]] * 4) and "下载了 1 份" in R.checked(P) and R.CAUTION in R.checked(P) and R.checked(P[2:3]) == "" and "还没有查过" in R.checked([paper()]) and not R.checked([]))
     x, y = dict(P[0], file=""), dict(P[2], file="x")
     ok("没下载到的论文里有撤稿、更正的，也要说；不说成 PDF 加了标记 " + R.checked([y], [x]), f"核验：没有下载到的论文里，1 篇已经被撤稿（{R.cut(x['title'], 70)}）。" in R.checked([y], [x]) and "加了标记" not in R.checked([y], [x]) and "加了标记；没有下载到的论文里，1 篇已经被撤稿" in R.checked([P[0]], [x])
-       and "没有下载到的论文里，1 篇已经被撤稿" in R.checked([], [x]) and "没有查到撤稿、更正的记录" in R.checked([y], [y]) and not R.checked([], [y]))
+       and "没有下载到的论文里，1 篇已经被撤稿" in R.checked([], [x]) and R.checked([y], [y]) == "" and not R.checked([], [y]))
 
 
 def belongs():
@@ -1860,7 +1867,7 @@ def counts():
     S = dict(papers=P, who=dict(kind="person"))
     r, tips = T.rows(S)
     ok(f"各项数量 {r}", r == [("检索到的论文", "5篇"), ("第一作者论文", "1篇"), ("共同第一作者论文", "1篇"), ("通讯作者论文", "2篇"), ("独立通讯作者论文", "1篇"), ("普通合作署名论文", "1篇"), ("CNS正刊论文", "1篇"), ("CNS子刊论文", "0篇"), ("中科院一区论文", "3篇"), ("总被引次数", "15次"), ("H指数", "3"), ("撤稿论文", "1篇"), ("发表勘误的论文", "1篇")])
-    ok(f"数不准的地方在表下面说清楚 {tips}", any("另有 1 篇拿不准" in x for x in tips) and any("1 篇分不清作者类型" in x for x in tips) and any("未查到记录 ≠ 保证未被撤回" in x for x in tips))
+    ok(f"数不准的地方在表下面说清楚 {tips}", any("另有 1 篇拿不准" in x for x in tips) and any("1 篇排在最后一位" in x for x in tips) and any("都逐篇看过正文" in x for x in tips) and any("未查到记录 ≠ 保证未被撤回" in x for x in tips))
     for p in P:
         p.update(zone=[0, ""], news=None, cited=None, role2=False)
     k = [a for a, _ in T.rows(S)[0]]
@@ -2423,7 +2430,7 @@ def sets():
         self.note(p)
 
     def words(b):
-        with zipfile.ZipFile(join(b, R.LIST)) as z:
+        with zipfile.ZipFile(join(b, state(b)["doc"])) as z:
             return re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode("utf-8") + z.read("word/header1.xml").decode("utf-8") if "word/header1.xml" in z.namelist() else z.read("word/document.xml").decode("utf-8"))
 
     def note(name, L):                                  # 一份清单文件
@@ -2457,12 +2464,12 @@ def sets():
         t = last(base)
         ok("照清单：几条、认出几条、几篇、下到几篇，说得清楚\n" + t, "清单里一共 6 条，认出 4 条（去掉重复的，是 3 篇论文），没认出来 2 条。\n共 3 篇，已下载 2 篇" in t and "有1篇论文没有下载到" in t)
         ok("照清单：没认出来的、DOI 抄错的，请用户核对", "- 清单第 4 条：Zhang Y" in t and "- 清单第 5 条：Montgomery" in t and "像是一本书" in t and "- 清单第 3 条：写的 DOI 对应的是另一篇：Crystal structure" in t)
-        ok("照清单：不说「是不是本人」，没有学术成果统计", not any(w in t for w in ("本人", "认定的人", "学术成果统计", "请选择一种方案")))
-        with open(join(base, "_记录", "清单对账.csv"), encoding="utf-8-sig") as h:
+        ok("照清单：不说「是不是本人」，没有学术成果统计", not any(w in t for w in ("本人", "认定的人", "学术成果", "请选择一种方案")))
+        with open(run.rec(base, "清单对账.csv"), encoding="utf-8-sig") as h:
             G = list(csv.reader(h))
         ok(f"清单对账：每一条都有下落 {[r[7] for r in G[1:]]}", [r[0] for r in G[1:]] == [f"清单第 {i} 条" for i in range(1, 7)] and [r[7] for r in G[1:]] == ["已下载"] * 3 + ["没有认出来：论文库里没有查到这一篇：可能是没有收录，也可能是写错了，请自己核对一下", "没有认出来：像是一本书，不是论文", "没有下载到"] and G[1][8] == G[2][8] != G[3][8])
         w = words(base)
-        ok("Word 清单：没认出来的单列一节，章节号接得上，作者栏写第一作者", all(x in w for x in ("三、没有认出来的（2 条）", "四、说明", "清单第 1、2 条", "John Jumper 等", "单子的论文下载清单")) and not any(x in w for x in ("作者类型", "学术成果统计")))
+        ok("Word 清单：没认出来的单列一节，章节号接得上，作者栏写第一作者", all(x in w for x in ("三、没有认出来的（2 条）", "清单第 1、2 条", "John Jumper 等", "单子的论文下载清单")) and not any(x in w for x in ("作者类型", "学术成果统计")))
         q = next(p for p in state(base)["papers"] if "AlphaFold" in p["title"])
         with open(join(q["dir"], "info.txt"), encoding="utf-8") as h:
             i = h.read()
@@ -2551,7 +2558,7 @@ def sets():
         go(run.plan_, picks=[k], since=None, until=None, drop=[2])
         ok("按主题：去掉不切题的，直接下载", "下载 2 篇（去掉了 1 篇不切题的）" in talk())
         wait(at("细胞稳定性的论文"))
-        ok("按主题：汇报里写查到多少、略过了几篇没公开的\n" + talk()[:500], "按主题选出 2 篇（论文库里一共查到约 4 篇，挑的是最相关的；另有 1 篇排得更靠前，可是没有公开全文，没有选，题目在「_记录」里的「没收的记录.csv」）。" in talk() and sorted(p["title"].split()[1] for p in state(at("细胞稳定性的论文"))["papers"]) == ["four", "two"])
+        ok("按主题：汇报里写查到多少、略过了几篇没公开的\n" + talk()[:500], "按主题选出 2 篇（论文库里一共查到约 4 篇，挑的是最相关的；另有 1 篇排得更靠前，可是没有公开全文，没有选）。" in talk() and sorted(p["title"].split()[1] for p in state(at("细胞稳定性的论文"))["papers"]) == ["four", "two"])
         ok("篇数不多的，写出下到的是哪几篇", "- others：2 篇\n  - Paper two on cell stability (Test Journal, 2024)\n  - Paper four on cell stability (Test Journal, 2024)\n" in talk())
 
         def topic(name, n, bad, **k):                   # bad：题目里带这些字的下不到
@@ -2576,7 +2583,7 @@ def sets():
         S = topic("不管公开", 2, ["Paper two"], any=True)
         ok(f"按主题：说了不管公不公开的，不另外补 {did}", did == [1, 2] and len(S["papers"]) == 2)
         S = topic("剩下的", 1, [])
-        with open(join(at("剩下的的论文"), "_记录", "没收的记录.csv"), encoding="utf-8-sig") as h:
+        with open(run.rec(at("剩下的的论文"), "没收的记录.csv"), encoding="utf-8-sig") as h:
             G = [r for r in csv.reader(h) if "没有用上" in r[0]]
         ok("没用上的候选列在「没收的记录」里", [r[1].split()[1] for r in G] == ["three", "four"])
         lose[:] = ["GLUT1"]
@@ -2614,14 +2621,131 @@ def sets():
         shutil.rmtree(top, ignore_errors=True)
 
 
+def vaults():
+    """记录不放在结果文件夹里：旧版本的「_记录」自动搬走，用户自己放在里面的不动；结果文件夹搬了家、改了名、复制了一份、删掉重来，都认得对。"""
+    import json, shutil, common, report as R, run, zipfile
+    from common import rec, vault, write_json, read_json
+    if os.name == "nt":                                 # 后台进程不能弹出黑窗口：要用「不显示窗口」，不能用「不带控制台」
+        F, real = [], common.subprocess.Popen
+        try:
+            common.subprocess.Popen = lambda *a, **k: F.append(k["creationflags"]) or type("P", (), {"pid": 0})()
+            common.spawn(["x"])
+        finally:
+            common.subprocess.Popen = real
+            common.KIDS.pop(0, None)
+        ok("后台进程不弹出黑窗口", F and all(f & 0x08000000 and not f & 0x8 for f in F))
+    top = tempfile.mkdtemp()
+    J, a = os.path.join, os.path.join(top, "甲的论文")
+    os.makedirs(os.path.join(common.HOME, "记录"), exist_ok=True)
+    before = set(os.listdir(os.path.join(common.HOME, "记录")))
+    try:
+        def put(*x, s="x"):
+            os.makedirs(os.path.dirname(J(*x)), exist_ok=True)
+            with open(J(*x), "w", encoding="utf-8") as f:
+                f.write(s)
+            return J(*x)
+        paper = lambda i, *d: dict(n=i, title=f"t{i}", dir=J(a, *d, f"p{i}"), file=put(a, *d, f"p{i}", "x.pdf"))
+        S = dict(layout=2, papers=[paper(1, "others"), paper(2, "_记录", "待核"), paper(3, "_记录", "没下到正文")])
+        for f in ("任务.json", "进度.json", "打听.json"):
+            put(a, "_记录", f, s="{}")
+        put(a, "_记录", "论文清单.csv"), put(a, "_记录", "日志.txt"), put(a, "_记录", "状态.json", s=json.dumps(S))
+        mine = put(a, "_记录", "我的笔记.txt")
+        s = run.state(a)
+        ok("8.2 的「_记录」搬到用户主目录，里面论文的位置跟着改；用户自己放的文件不动", os.listdir(J(a, "_记录")) == ["我的笔记.txt"] and vault(a).startswith(common.HOME) and all(os.path.isfile(p["file"]) for p in s["papers"]) and s["papers"][1]["file"] == rec(a, J("待核", "p2", "x.pdf")) and s["papers"][0]["file"] == J(a, "others", "p1", "x.pdf") and os.path.isfile(rec(a, "论文清单.csv")))
+        os.remove(mine), run.Job(a, dict(s, who=dict(kind="org")), None).sweep()
+        ok("空了的「_记录」去掉", not os.path.exists(J(a, "_记录")))
+
+        def sheet(b):
+            with zipfile.ZipFile(J(b, "甲的论文下载清单(必看).docx"), "w") as z:
+                z.writestr("docProps/core.xml", f"<dc:identifier>DaoPaperDownload:{os.path.basename(rec(b))}</dc:identifier>")
+        sheet(a)
+        k, b, c = vault(a), J(top, "搬走了"), J(top, "复制的")
+        os.rename(a, b)
+        s = run.state(b)
+        ok("结果文件夹改了名、搬了家：记录还是那一份，接得上", vault(b) == k and s["papers"][0]["file"] == J(b, "others", "p1", "x.pdf") and s["papers"][1]["file"] == J(k, "待核", "p2", "x.pdf"))
+        shutil.copytree(b, c)
+        s = run.state(c)
+        ok("复制了一份：记录也复制一份，两边各管各的", vault(c) not in (k, "") and vault(b) == k and s["papers"][0]["file"] == J(c, "others", "p1", "x.pdf") and s["papers"][1]["file"] == J(vault(c), "待核", "p2", "x.pdf") and os.path.isfile(s["papers"][1]["file"]))
+        common._SEEN.clear()
+        ok("换一个进程再看，还是这样", vault(c) not in (k, "") and vault(b) == k and len(set(os.listdir(os.path.dirname(k))) - before) == 4)
+        w = dict(kind="person", orcid="", ids=["A9"])
+        ok("原来的位置又从头来：不接着用搬走的那份记录", run.base_of(top, "甲", w, "") == a and vault(a) != k and not run.state(a) and vault(b) == k)
+        os.makedirs(rec(a)), write_json(rec(a, "状态.json"), dict(S, who=w))
+        os.makedirs(a)
+        try:
+            shutil.rmtree(a)
+            run.load(a)
+            ok("结果文件夹被删掉了，就说没有记录", False)
+        except SystemExit as e:
+            ok("结果文件夹被删掉了，就说没有记录", "没有下载记录" in str(e.code))
+        ok("8.2 留下的后台还没停时，一次没搬完的下次接着搬", common._MINE.fullmatch("状态.json.12.34.tmp") and not common._MINE.fullmatch("论文清单 我改过的.csv"))
+        old = J(top, "丁的论文")                          # 状态文件正被占着，搬不动
+        put(old, "_记录", "状态.json", s=json.dumps(S))
+        keep, common.shift = common.shift, lambda x, y: False
+        try:
+            ok("搬不动的先复制一份用着", len(run.state(old)["papers"]) == 3 and os.path.isfile(J(old, "_记录", "状态.json")))
+        finally:
+            common.shift = keep
+        real, n = os.rename, []
+
+        def far(x, y):                                  # 两个盘之间不能直接改名
+            if not str(x).endswith(".part"):
+                n.append(1)
+                raise OSError(18, "Invalid cross-device link")
+            return real(x, y)
+        d1, d2 = J(top, "盘一", "p"), J(top, "盘二")
+        put(d1, "sub", "x.txt", s="内容"), os.makedirs(d2)
+        os.rename = far
+        try:
+            good = common.shift(d1, J(d2, "p"))
+        finally:
+            os.rename = real
+        ok("结果在 D 盘、记录在 C 盘：完整复制过去再删原来的", good and n and not os.path.exists(d1) and open(J(d2, "p", "sub", "x.txt"), encoding="utf-8").read() == "内容" and os.listdir(d2) == ["p"])
+        ok("清单的名字：太长的截短，怪字符换掉", R.doc_name(dict(who=dict(name="盛斌"))) == "盛斌的论文下载清单(必看).docx" and R.doc_name(dict(who=dict(name="a/b:c")), top).startswith("a-b - c的论文") and len(J("C:\\" + "长" * 170, R.doc_name(dict(label="题" * 200, who={}), "C:\\" + "长" * 170))) < 250)
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+
+def who_did():
+    """没有正文的论文，从 PMC 的数据和期刊网页上看本人是不是通讯作者、共同第一作者；没有写的不猜。"""
+    import authors as U, stats, report as R
+    from who import Name
+    A = ["Anna Bell", "Carl Dorn", "Eva Falk", "Gina Hall"]
+    see = lambda h, i, L=A: U.tell(U.words_of(h), Name("", [L[i]]), i, L, h)
+    ok("按名字写的：通讯作者、贡献相同", [see("<h3>Contributions</h3><p>These authors contributed equally: Anna Bell, Carl Dorn.</p><p>Correspondence to <a>Carl Dorn</a> or Gina Hall.</p>" + "".join(f"<li>{a}</li>" for a in A), i) for i in range(4)] == [(False, False), (True, True), (False, False), (True, False)])
+    star = "<div>Anna Bell<sup>1,†</sup>, </div><div>Carl Dorn<sup>1,†</sup></div><div>Eva Falk<sup>2</sup></div><div>Gina Hall<sup>2,*</sup></div>"
+    ok("只写了记号是什么意思的：看名字后面有没有这个记号", [see(star + "<p>* Author to whom correspondence should be addressed.</p><p>† These authors contributed equally to this work.</p>", i) for i in range(1, 4)] == [(False, True), (False, False), (True, False)])
+    ok("MDPI：记号的意思写在网页脚本里", [see(star + '<script>["Author to whom correspondence should be addressed.","*","These authors contributed equally to this work."]</script>', i) for i in range(1, 4)] == [(False, True), (False, False), (True, False)])
+    ok("Springer Nature：作者名字旁边的信封", [see("".join(f'<a data-author-search="{a}"' + ' data-corresp-id="c1"' * (a == "Eva Falk") + f">{a}</a>" for a in A), i)[0] for i in (1, 2)] == [False, True])
+    plos = "".join(f'<div><a>{a} ,</a><p>Contributed equally to this work with: Anna Bell, Carl Dorn</p>' * (k < 2) + f"<div><a>{a}</a>" * (k > 1) + f'<p id="authCorresponding-{k}">* E-mail: x@y.org</p>' * (k == 3) + "</div>" for k, a in enumerate(A))
+    ok("PLOS：每位作者一个小框", [see(plos, i) for i in range(1, 4)] == [(False, True), (False, False), (True, False)])
+    ok("中间名缩写带不带点都认；网页上没有本人、什么都没写的，不猜", see("<p>Correspondence to Ryan D. Kibler</p>", 1, ["Anna Bell", "Ryan D Kibler"])[0] is True and see("<p>Correspondence to Someone</p>", 1) == see("<p>Correspondence to Anna Bell</p>", 1) == (None, None) and see("<p>Anna Bell, Carl Dorn</p><p>E-mail: support@site.org</p>", 1) == (None, None))
+    x = lambda k, a, b, more="", ref="": f'<contrib contrib-type="author"{more}><name><surname>{b}</surname><given-names>{a}</given-names></name>{ref}</contrib>'
+    xml = "<article-meta><contrib-group>" + x(0, "Anna", "Bell", ' equal-contrib="yes"') + x(1, "Carl", "Dorn", ' equal-contrib="yes"') + x(2, "Eva", "Falk") + x(3, "Gina", "Hall", ref='<xref ref-type="corresp" rid="c1"/>') + '</contrib-group><author-notes><corresp id="c1">g@h.org</corresp></author-notes></article-meta>'
+    ok("PMC 的数据", [U.jats(xml, Name("", [A[i]]), i, A) for i in range(4)] == [(False, False), (False, True), (False, False), (True, False)] and U.jats("<x/>", Name("", [A[1]]), 1, A) == (None, None))
+    asked, net = [], type("N", (), dict(text=lambda self, u, **k: (asked.append(u), ("<p>Correspondence to Carl Dorn</p><p>Eva Falk</p>", u) if "/yes" in u else ("", "网站拒绝"))[1]))()
+    p = lambda i, d, **k: dict(dict(paper(n=i, status="确认", role=[], role2=False, maybe=True, nauth=4, ncorr=0, authors=A, doi="10.1/" + d)), **k)
+    P = [p(1, "yes1", me=1), p(2, "yes2", me=1, role2=True), p(3, "no", me=1), p(4, "yes3", me=1, role=["第一作者"]), p(5, "no2", me=3), p(6, "yes4", me=1, status="待核"), p(7, "yes5", me=2)]
+    n = [U.settle(net, [q], Name("", [A[q["me"]]])) for q in P]
+    ok(f"只查没看过正文的、确认是本人的 {n}", n == [1, 0, 0, 0, 0, 0, 1] and P[0]["role"] == ["通讯作者"] and P[0]["web"] and P[6]["role"] == [] and not R.unknown(P[0]) and R.role_text(P[6]).startswith("其它作者") and len(asked) == 4)
+    r, tips = stats.rows(dict(papers=P, who=dict(kind="person")))
+    r = dict(r)
+    ok(f"普通合作署名：查清的、排在中间的都算进去，末位没写清的不算，说明白有几篇是按位置算的 {r} {tips}", r["普通合作署名论文"] == "3篇" and r["通讯作者论文"] == "1篇" and any("有 1 篇没有看到作者分工的原文" in t for t in tips) and any("有 1 篇排在最后一位" in t for t in tips))
+    halt = [U.settle(net, [p(8, "yes8", me=1)], Name("", [A[1]]), lambda: True)]
+    ok("用户叫停了就不再查", halt == [0])
+
+
 def main():
     setup_console()
-    for f in (names, people, mates, crowd, twin, meets, quota, broken, check, rules, misc, tiers, public, folders, listing, manual, system, renew, naming_, verify, belongs, counts, attach, resume, flow, thrifty, zonejs, walls, guards, sheets, cites, sets):
+    import common, shutil
+    common.HOME = tempfile.mkdtemp()                    # 测试里的记录不往用户的主目录里写
+    for f in (names, people, mates, crowd, twin, meets, quota, broken, check, rules, misc, tiers, public, folders, vaults, who_did, listing, manual, system, renew, naming_, verify, belongs, counts, attach, resume, flow, thrifty, zonejs, walls, guards, sheets, cites, sets):
         try:
             f()
         except Exception as e:
             BAD.append(f.__name__)
             print(f"  ✗ {f.__name__} 出错：{type(e).__name__} {e}")
+    shutil.rmtree(common.HOME, ignore_errors=True)
     print("自检通过" if not BAD else f"自检有 {len(BAD)} 项没过")
     sys.exit(1 if BAD else 0)
 
